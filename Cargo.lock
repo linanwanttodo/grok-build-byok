@@ -1175,12 +1175,15 @@ checksum = "52560adf09603e58c9a7ee1fe1dcb95a16927b17c127f0ac02d6e768a0e25bc1"
 
 [[package]]
 name = "cursor-byok-desktop"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "cursor-server",
  "libc",
  "mimalloc",
+ "minisign-verify",
+ "reqwest 0.12.28",
  "rfd 0.15.4",
  "serde",
  "serde_json",

@@ -30,7 +30,10 @@ export function AppLifecycleSettingsCard() {
   const message = useMessage();
   const native = hasNativeAppLifecycle();
   const dockVisibilitySetting = hasDockVisibilitySetting();
-  const { availableVersion, checking, installing, updatesPaused, updateMirror } = useUpdateStore();
+  const { availableVersion, checking, installing, progress, updatesPaused, updateMirror } = useUpdateStore();
+  const updatePercent = progress && progress.total
+    ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+    : null;
   const [version, setVersion] = useState("…");
   const [autostart, setAutostart] = useState(false);
   const [loadingAutostart, setLoadingAutostart] = useState(native);
@@ -222,5 +225,18 @@ export function AppLifecycleSettingsCard() {
             {checking ? t("检查中…") : updatesPaused ? t("更新已暂停") : t("检查更新")}
           </Button>}
     </div>
+    {installing && <div
+      className={styles.updateProgress}
+      role="progressbar"
+      aria-label={t("更新下载进度")}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={updatePercent ?? undefined}
+    >
+      <span
+        className={styles.updateProgressFill}
+        style={{ width: `${updatePercent ?? 100}%` }}
+      />
+    </div>}
   </TitledCard>;
 }

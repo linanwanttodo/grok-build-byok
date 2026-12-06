@@ -496,6 +496,7 @@
   "cea1aafe9416de7b": "Cabeçalhos da requisição",
   "cfae1a14d2120c57": "Modo detalhado",
   "cfe085015632e9c8": "Porta do serviço de gerenciamento local usada pelo frontend desktop. Digite 0 para escolher uma porta aleatória ao iniciar.",
+  "d02002a53138fe07": "Progresso do download da atualização",
   "d036b6c60893d968": "Guia Remote SSH",
   "d05145297171308d": "Desligar encerra o Cursor e qualquer worker de Agent que ele tenha deixado",
   "d0bfccc77315d887": "Último mês",

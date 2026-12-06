@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import {
   checkForUpdate,
@@ -7,10 +8,16 @@ import {
   type AppUpdate,
 } from "../native/appLifecycle";
 
+export type UpdateProgress = {
+  downloaded: number;
+  total: number | null;
+};
+
 export type UpdateSnapshot = {
   availableVersion: string | null;
   checking: boolean;
   installing: boolean;
+  progress: UpdateProgress | null;
   updatesPaused: boolean;
   updateMirror: string;
 };
@@ -19,6 +26,7 @@ let snapshot: UpdateSnapshot = {
   availableVersion: null,
   checking: false,
   installing: false,
+  progress: null,
   updatesPaused: false,
   updateMirror: "github",
 };
@@ -97,11 +105,15 @@ export const updateStore = {
   async install(): Promise<void> {
     const current = availableUpdate;
     if (!current) return;
-    update({ installing: true });
+    update({ installing: true, progress: null });
+    const unlisten = await listen<UpdateProgress>("update-progress", ({ payload }) => {
+      update({ progress: payload });
+    }).catch(() => null);
     try {
       await installUpdate(current);
     } finally {
-      update({ installing: false });
+      unlisten?.();
+      update({ installing: false, progress: null });
     }
   },
 };

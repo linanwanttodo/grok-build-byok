@@ -496,6 +496,7 @@
   "cea1aafe9416de7b": "Request headers",
   "cfae1a14d2120c57": "Detailed mode",
   "cfe085015632e9c8": "The local management service port used by the desktop frontend. Enter 0 to select a random port at startup.",
+  "d02002a53138fe07": "Update download progress",
   "d036b6c60893d968": "Remote SSH guide",
   "d05145297171308d": "Turning this off ends Cursor and any agent worker it left behind",
   "d0bfccc77315d887": "Last month",

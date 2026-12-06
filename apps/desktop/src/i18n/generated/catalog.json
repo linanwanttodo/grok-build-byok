@@ -135,7 +135,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 108,
+          "line": 111,
           "column": 37
         }
       ]
@@ -648,7 +648,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 147,
+          "line": 150,
           "column": 17
         }
       ]
@@ -985,7 +985,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 218,
+          "line": 221,
           "column": 27
         }
       ]
@@ -1354,7 +1354,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 127,
+          "line": 130,
           "column": 29
         }
       ]
@@ -1454,7 +1454,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 214,
+          "line": 217,
           "column": 15
         }
       ]
@@ -2057,7 +2057,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 96,
+          "line": 99,
           "column": 45
         }
       ]
@@ -2257,12 +2257,12 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 182,
+          "line": 185,
           "column": 18
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 189,
+          "line": 192,
           "column": 20
         }
       ]
@@ -2504,7 +2504,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 159,
+          "line": 162,
           "column": 17
         }
       ]
@@ -2580,7 +2580,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 213,
+          "line": 216,
           "column": 15
         }
       ]
@@ -3289,7 +3289,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 70,
+          "line": 73,
           "column": 40
         }
       ]
@@ -3574,7 +3574,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 209,
+          "line": 212,
           "column": 18
         }
       ]
@@ -3660,7 +3660,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 183,
+          "line": 186,
           "column": 17
         }
       ]
@@ -3720,12 +3720,12 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 170,
+          "line": 173,
           "column": 18
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 176,
+          "line": 179,
           "column": 16
         }
       ]
@@ -3880,7 +3880,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 127,
+          "line": 130,
           "column": 78
         }
       ]
@@ -4053,7 +4053,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 118,
+          "line": 121,
           "column": 15
         }
       ]
@@ -4317,7 +4317,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 222,
+          "line": 225,
           "column": 66
         }
       ]
@@ -4504,12 +4504,12 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 146,
+          "line": 149,
           "column": 18
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 152,
+          "line": 155,
           "column": 16
         }
       ]
@@ -4567,7 +4567,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 83,
+          "line": 86,
           "column": 25
         }
       ]
@@ -4724,12 +4724,12 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 195,
+          "line": 198,
           "column": 18
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 203,
+          "line": 206,
           "column": 16
         }
       ]
@@ -4942,7 +4942,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 130,
+          "line": 133,
           "column": 15
         }
       ]
@@ -5257,7 +5257,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 83,
+          "line": 86,
           "column": 40
         }
       ]
@@ -5436,7 +5436,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 143,
+          "line": 146,
           "column": 29
         }
       ]
@@ -5448,12 +5448,12 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 158,
+          "line": 161,
           "column": 18
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 164,
+          "line": 167,
           "column": 16
         }
       ]
@@ -5736,7 +5736,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 139,
+          "line": 142,
           "column": 15
         }
       ]
@@ -5835,7 +5835,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 70,
+          "line": 73,
           "column": 25
         }
       ]
@@ -5883,7 +5883,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 218,
+          "line": 221,
           "column": 39
         }
       ]
@@ -5895,7 +5895,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 198,
+          "line": 201,
           "column": 13
         }
       ]
@@ -5931,12 +5931,12 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 211,
+          "line": 214,
           "column": 13
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 222,
+          "line": 225,
           "column": 53
         }
       ]
@@ -5976,7 +5976,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 171,
+          "line": 174,
           "column": 17
         }
       ]
@@ -6280,7 +6280,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 96,
+          "line": 99,
           "column": 25
         }
       ]
@@ -6675,7 +6675,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 108,
+          "line": 111,
           "column": 24
         }
       ]
@@ -7060,6 +7060,18 @@
           "file": "features/settings/SettingsPage.tsx",
           "line": 239,
           "column": 21
+        }
+      ]
+    },
+    "d02002a53138fe07": {
+      "source": "更新下载进度",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 231,
+          "column": 19
         }
       ]
     },
@@ -7580,7 +7592,7 @@
       "refs": [
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 197,
+          "line": 200,
           "column": 13
         }
       ]
@@ -8647,7 +8659,7 @@
         },
         {
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 222,
+          "line": 225,
           "column": 25
         }
       ]

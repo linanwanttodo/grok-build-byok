@@ -1,6 +1,13 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
+#[cfg(target_os = "linux")]
+use std::io::Write;
+
+#[cfg(target_os = "linux")]
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+#[cfg(target_os = "linux")]
+use minisign_verify::{PublicKey, Signature};
 #[cfg(target_os = "windows")]
 use std::{
     fs::{self, OpenOptions},
@@ -15,7 +22,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 #[cfg(target_os = "windows")]
@@ -46,6 +53,17 @@ const WINDOWS_PAYLOAD_NAME: &str = "grok-build-byok.exe";
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PortableUpdateInfo {
     version: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    downloaded: u64,
+    total: Option<u64>,
+}
+
+fn emit_progress(app: &AppHandle, downloaded: u64, total: Option<u64>) {
+    let _ = app.emit("update-progress", UpdateProgress { downloaded, total });
 }
 
 pub fn run_replacement_if_requested() -> Option<ExitCode> {
@@ -238,8 +256,20 @@ pub(crate) async fn install_update(app: AppHandle) -> Result<(), String> {
         .map_err(|error| format!("failed to check for updates: {error}"))?
         .ok_or_else(|| "no update is available".to_string())?;
     apply_mirror_to_download_url(&mut update, settings.update_mirror);
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("APPIMAGE").is_none() {
+        return install_linux_deb(&app, &settings, &update.version).await;
+    }
+    let mut downloaded = 0u64;
+    let progress_app = app.clone();
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            move |chunk_length, total| {
+                downloaded += chunk_length as u64;
+                emit_progress(&progress_app, downloaded, total);
+            },
+            || {},
+        )
         .await
         .map_err(|error| format!("failed to download or install the update: {error}"))
 }
@@ -430,11 +460,165 @@ fn stage_payload(target: &Path, payload: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+#[cfg(target_os = "linux")]
+#[derive(serde::Deserialize)]
+struct ReleaseManifest {
+    version: String,
+    platforms: std::collections::HashMap<String, ManifestPlatform>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(serde::Deserialize)]
+struct ManifestPlatform {
+    url: String,
+    signature: String,
+}
+
+/// Debian installations cannot replace their own binary, so the update is
+/// downloaded from the deb asset and installed through pkexec.
+#[cfg(target_os = "linux")]
+async fn install_linux_deb(
+    app: &AppHandle,
+    settings: &cursor_server::store::DesktopSettings,
+    expected_version: &str,
+) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|error| format!("failed to create the update client: {error}"))?;
+    let manifest = fetch_release_manifest(&client, settings).await?;
+    let platform = deb_platform(&manifest, expected_version)?;
+    let download_url = mirror_endpoint(settings.update_mirror, &platform.url);
+    let mut response = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|error| format!("failed to download the update: {error}"))?
+        .error_for_status()
+        .map_err(|error| format!("the update download was rejected: {error}"))?;
+    let total = response.content_length();
+    let mut bytes = Vec::with_capacity(total.unwrap_or(0) as usize);
+    let mut downloaded = 0u64;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("failed to read the update download: {error}"))?
+    {
+        downloaded += chunk.len() as u64;
+        bytes.extend_from_slice(&chunk);
+        emit_progress(app, downloaded, total);
+    }
+    verify_update_signature(app, &bytes, &platform.signature)?;
+    let mut file = tempfile::Builder::new()
+        .prefix("agent-control-update-")
+        .suffix(".deb")
+        .tempfile()
+        .map_err(|error| format!("failed to stage the update: {error}"))?;
+    file.write_all(&bytes)
+        .map_err(|error| format!("failed to stage the update: {error}"))?;
+    file.flush()
+        .map_err(|error| format!("failed to stage the update: {error}"))?;
+    let status = tokio::process::Command::new("pkexec")
+        .arg("dpkg")
+        .arg("-i")
+        .arg(file.path())
+        .status()
+        .await
+        .map_err(|error| format!("failed to start pkexec: {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "dpkg exited with {status}; confirm the authorization prompt or install the deb manually"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn deb_platform<'a>(
+    manifest: &'a ReleaseManifest,
+    expected_version: &str,
+) -> Result<&'a ManifestPlatform, String> {
+    if manifest.version != expected_version {
+        return Err(format!(
+            "the update manifest changed from {expected_version} to {}",
+            manifest.version
+        ));
+    }
+    manifest
+        .platforms
+        .get("linux-x86_64-deb")
+        .ok_or_else(|| "the release has no Linux deb package".to_string())
+}
+
+#[cfg(target_os = "linux")]
+async fn fetch_release_manifest(
+    client: &reqwest::Client,
+    settings: &cursor_server::store::DesktopSettings,
+) -> Result<ReleaseManifest, String> {
+    let mut last_error = String::new();
+    for endpoint in update_endpoints(settings) {
+        match client.get(&endpoint).send().await {
+            Ok(response) => match response.error_for_status() {
+                Ok(response) => match response.json::<ReleaseManifest>().await {
+                    Ok(manifest) => return Ok(manifest),
+                    Err(error) => last_error = format!("invalid update manifest: {error}"),
+                },
+                Err(error) => last_error = error.to_string(),
+            },
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    Err(format!("failed to read the update manifest: {last_error}"))
+}
+
+#[cfg(target_os = "linux")]
+fn verify_update_signature(app: &AppHandle, bytes: &[u8], signature: &str) -> Result<(), String> {
+    let public_key = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|config| config.get("pubkey"))
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| "the updater public key is missing".to_string())?;
+    let key_text = STANDARD
+        .decode(public_key)
+        .map_err(|error| format!("invalid updater public key: {error}"))?;
+    let key_text = String::from_utf8(key_text)
+        .map_err(|error| format!("invalid updater public key: {error}"))?;
+    let signature_text = STANDARD
+        .decode(signature)
+        .map_err(|error| format!("invalid update signature: {error}"))?;
+    let signature_text = String::from_utf8(signature_text)
+        .map_err(|error| format!("invalid update signature: {error}"))?;
+    let public_key = PublicKey::decode(&key_text)
+        .map_err(|error| format!("invalid updater public key: {error:?}"))?;
+    let signature = Signature::decode(&signature_text)
+        .map_err(|error| format!("invalid update signature: {error:?}"))?;
+    public_key
+        .verify(bytes, &signature, true)
+        .map_err(|error| format!("update signature verification failed: {error:?}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cursor_server::store::{DesktopSettings, UpdateMirror};
     use std::io::Write;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn selects_the_deb_asset_from_the_manifest() {
+        let manifest: ReleaseManifest = serde_json::from_str(
+            r#"{"version":"0.0.2","platforms":{"linux-x86_64-deb":{"url":"https://example.com/a.deb","signature":"sig"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            deb_platform(&manifest, "0.0.2").unwrap().url,
+            "https://example.com/a.deb"
+        );
+        assert!(deb_platform(&manifest, "0.0.3").is_err());
+    }
 
     #[test]
     fn mirror_endpoint_applies_the_selected_prefix() {
