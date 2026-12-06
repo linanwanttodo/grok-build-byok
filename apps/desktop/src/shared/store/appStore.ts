@@ -76,6 +76,21 @@ async function perform(task: () => Promise<void>) {
   }
 }
 
+/// Cursor's launcher returns before the IDE process is visible, so the switch
+/// would stay in its old position until the next manual refresh.
+async function settleCursorProcesses(expected: boolean) {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      const status = await api.cursorHarness();
+      update({ cursorHarness: status });
+      if (status.cursor_processes_running === expected) return;
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
 export const appStore = {
   subscribe(listener: () => void) {
     listeners.add(listener);
@@ -177,6 +192,7 @@ export const appStore = {
     try {
       update({ cursorHarness: await api.restartCursor() });
       await appStore.refresh();
+      await settleCursorProcesses(true);
     } catch (cause) {
       update({ error: cause instanceof Error ? cause.message : String(cause) });
     } finally { update({ cursorBusy: false }); }
@@ -186,6 +202,7 @@ export const appStore = {
     try {
       await api.killCursorProcesses();
       await appStore.refresh();
+      await settleCursorProcesses(false);
     } catch (cause) {
       update({ error: cause instanceof Error ? cause.message : String(cause) });
     } finally { update({ cursorBusy: false }); }

@@ -532,14 +532,27 @@ async fn wait_for_cursor_exit(timeout: Duration) -> Result<()> {
     }
 }
 
-#[cfg(target_os = "macos")]
-async fn cursor_running_platform() -> Result<bool> {
-    process_running("Cursor").await
-}
+/// The IDE and agent host names used by Cursor and the Grok Build fork.
+/// `pgrep -x` matches the whole `comm`, so these stay distinct from the
+/// agent-control binary (`grok-build-byok`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const CURSOR_PROCESS_NAMES: &[&str] = &[
+    "Cursor",
+    "cursor",
+    "Grok Build",
+    "grokbuild",
+    "grok-build",
+    "grok-agents",
+];
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn cursor_running_platform() -> Result<bool> {
-    Ok(process_running("cursor").await? || process_running("Cursor").await?)
+    for name in CURSOR_PROCESS_NAMES {
+        if process_running(name).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -623,26 +636,20 @@ async fn pid_is_live(pid: u32) -> Result<bool> {
     Ok(!state.is_empty() && !state.starts_with('Z'))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn terminate_platform_cursor() -> Result<()> {
-    terminate_unix_process("Cursor").await
+    for name in CURSOR_PROCESS_NAMES {
+        terminate_unix_process(name).await?;
+    }
+    Ok(())
 }
 
-#[cfg(target_os = "linux")]
-async fn terminate_platform_cursor() -> Result<()> {
-    terminate_unix_process("cursor").await?;
-    terminate_unix_process("Cursor").await
-}
-
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn terminate_platform_cursor_forcefully() -> Result<()> {
-    terminate_unix_process_forcefully("Cursor").await
-}
-
-#[cfg(target_os = "linux")]
-async fn terminate_platform_cursor_forcefully() -> Result<()> {
-    terminate_unix_process_forcefully("cursor").await?;
-    terminate_unix_process_forcefully("Cursor").await
+    for name in CURSOR_PROCESS_NAMES {
+        terminate_unix_process_forcefully(name).await?;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -890,7 +897,17 @@ async fn launch_platform_cursor(_backend_url: &str) -> Result<()> {
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
-mod tests {}
+mod tests {
+    use super::CURSOR_PROCESS_NAMES;
+
+    #[test]
+    fn process_names_cover_cursor_and_grok_build() {
+        for name in ["Cursor", "cursor", "grokbuild", "grok-agents"] {
+            assert!(CURSOR_PROCESS_NAMES.contains(&name), "{name}");
+        }
+        assert!(!CURSOR_PROCESS_NAMES.contains(&"grok-build-byok"));
+    }
+}
 
 #[cfg(test)]
 mod worker_tests {
