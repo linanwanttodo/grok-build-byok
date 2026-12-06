@@ -85,6 +85,8 @@ let harnessStatus: CursorHarnessStatus = {
   settings_applied: true,
   proxy_url: "http://127.0.0.1:54321",
   ca_install_command: null,
+  cursor_processes_running: true,
+  patch: { supported: true, version: "3.32.24", main_js: null, applied: true, needs_patch: false, error: null },
 };
 
 let detailed = true;
@@ -154,6 +156,10 @@ export function installDemoApi() {
     if (path === "/diagnostics/reports") return json([]);
     if (path === "/diagnostics/frontend") return json(null);
     if (path === "/harness/cursor/restart") return json(harnessStatus);
+    if (path === "/harness/cursor/kill") {
+      harnessStatus = { ...harnessStatus, cursor_processes_running: false };
+      return json(null);
+    }
     if (path === "/harness/cursor/ca/initialize") return json(harnessStatus);
     if (path === "/harness/cursor/enabled") {
       const enabled = Boolean((body as { enabled?: unknown } | null)?.enabled);

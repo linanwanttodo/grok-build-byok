@@ -14,7 +14,6 @@ mod redact;
 mod service;
 mod sessions;
 mod settings;
-mod terminal;
 
 use axum::{
     body::{to_bytes, Body},
@@ -305,6 +304,10 @@ pub fn api_router(service: ControlService) -> Router {
         .route(
             "/__byok-api__/api/harness/cursor/restart",
             post(harness::restart_cursor),
+        )
+        .route(
+            "/__byok-api__/api/harness/cursor/kill",
+            post(harness::kill_cursor),
         )
         .route(
             "/__byok-api__/api/harness/cursor/patch",

@@ -19,8 +19,6 @@ use crate::{
     Error, Result,
 };
 
-use super::account;
-
 const APP_USER_KEY: &str =
     "src.vs.platform.reactivestorage.browser.reactiveStorageServiceImpl.persistentStorage.applicationUser";
 const CURSOR_SERVER_CONFIG_KEY: &str = "cursorai/serverConfig";
@@ -33,7 +31,11 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// drop entries.
 static SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub async fn sync_with(store: &Store, service_url: Option<&str>) -> Result<CursorCatalogSync> {
+pub async fn sync_with(
+    store: &Store,
+    state_db_path: &Path,
+    service_url: Option<&str>,
+) -> Result<CursorCatalogSync> {
     let _guard = SYNC_LOCK.lock().await;
     if super::process::cursor_running().await? {
         // Cursor keeps applicationUser in memory and periodically flushes it.
@@ -44,11 +46,10 @@ pub async fn sync_with(store: &Store, service_url: Option<&str>) -> Result<Curso
         );
         return Ok(CursorCatalogSync::default());
     }
-    let path = account::state_db_path()?;
-    if !path.exists() {
+    if !state_db_path.exists() {
         return Ok(CursorCatalogSync::default());
     }
-    if let Err(error) = super::composer_state::repair_interrupted_generations(&path).await {
+    if let Err(error) = super::composer_state::repair_interrupted_generations(state_db_path).await {
         tracing::warn!(%error, "failed to repair interrupted composer generations");
     }
     let models = store.models().await?;
@@ -57,7 +58,7 @@ pub async fn sync_with(store: &Store, service_url: Option<&str>) -> Result<Curso
         .into_iter()
         .filter(|entry| entry.available)
         .collect::<Vec<_>>();
-    sync_at_with_service(&path, &models, &aliases, service_url).await
+    sync_at_with_service(state_db_path, &models, &aliases, service_url).await
 }
 
 #[cfg(test)]

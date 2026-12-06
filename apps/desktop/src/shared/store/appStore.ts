@@ -172,6 +172,24 @@ export const appStore = {
       update({ plugins: await api.plugins() });
     });
   },
+  async restartCursor() {
+    update({ cursorBusy: true, error: null });
+    try {
+      update({ cursorHarness: await api.restartCursor() });
+      await appStore.refresh();
+    } catch (cause) {
+      update({ error: cause instanceof Error ? cause.message : String(cause) });
+    } finally { update({ cursorBusy: false }); }
+  },
+  async killCursorProcesses() {
+    update({ cursorBusy: true, error: null });
+    try {
+      await api.killCursorProcesses();
+      await appStore.refresh();
+    } catch (cause) {
+      update({ error: cause instanceof Error ? cause.message : String(cause) });
+    } finally { update({ cursorBusy: false }); }
+  },
   async setCursorEnabled(enabled: boolean) {
     update({ cursorBusy: true, error: null });
     try { update({ cursorHarness: await api.setCursorEnabled(enabled) }); }

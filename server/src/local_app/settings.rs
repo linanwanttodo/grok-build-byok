@@ -14,7 +14,8 @@ const KEYS: [&str; 5] = [
     "http.experimental.systemCertificatesV2",
 ];
 
-fn path() -> Result<PathBuf> {
+/// Resolves the current user's Cursor `settings.json`.
+pub(super) fn path() -> Result<PathBuf> {
     let home = dirs::home_dir()
         .ok_or_else(|| Error::Config("cannot resolve user home directory".into()))?;
     match std::env::consts::OS {
@@ -33,9 +34,8 @@ fn path() -> Result<PathBuf> {
     }
 }
 
-fn read() -> Result<BTreeMap<String, Value>> {
-    let path = path()?;
-    let data = match fs::read_to_string(path) {
+fn read(settings_path: &std::path::Path) -> Result<BTreeMap<String, Value>> {
+    let data = match fs::read_to_string(settings_path) {
         Ok(data) => data,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error.into()),
@@ -47,29 +47,28 @@ fn read() -> Result<BTreeMap<String, Value>> {
         .map_err(|error| Error::Config(format!("parse Cursor settings JSONC: {error}")))
 }
 
-fn write(settings: &BTreeMap<String, Value>) -> Result<()> {
-    let path = path()?;
-    if let Some(parent) = path.parent() {
+fn write(settings_path: &std::path::Path, settings: &BTreeMap<String, Value>) -> Result<()> {
+    if let Some(parent) = settings_path.parent() {
         fs::create_dir_all(parent)?;
     }
     let data = serde_json::to_vec_pretty(settings)?;
-    let temp = path.with_extension("json.tmp");
+    let temp = settings_path.with_extension("json.tmp");
     fs::write(&temp, [data.as_slice(), b"\n"].concat())?;
-    fs::rename(temp, path)?;
+    fs::rename(temp, settings_path)?;
     Ok(())
 }
 
-pub fn proxy_url() -> Result<Option<String>> {
-    Ok(read()?
+pub fn proxy_url(settings_path: &std::path::Path) -> Result<Option<String>> {
+    Ok(read(settings_path)?
         .get(KEYS[0])
         .and_then(Value::as_str)
         .map(str::to_owned))
 }
 
-pub fn write_proxy_settings(proxy_url: &str) -> Result<()> {
-    let mut settings = read()?;
+pub fn write_proxy_settings(settings_path: &std::path::Path, proxy_url: &str) -> Result<()> {
+    let mut settings = read(settings_path)?;
     apply_proxy_settings(&mut settings, proxy_url);
-    write(&settings)
+    write(settings_path, &settings)
 }
 
 fn apply_proxy_settings(settings: &mut BTreeMap<String, Value>, proxy_url: &str) {
@@ -83,10 +82,10 @@ fn apply_proxy_settings(settings: &mut BTreeMap<String, Value>, proxy_url: &str)
     settings.insert(KEYS[4].into(), Value::Bool(true));
 }
 
-pub fn clear_proxy_settings() -> Result<()> {
-    let mut settings = read()?;
+pub fn clear_proxy_settings(settings_path: &std::path::Path) -> Result<()> {
+    let mut settings = read(settings_path)?;
     if remove_proxy_settings(&mut settings) {
-        write(&settings)?;
+        write(settings_path, &settings)?;
     }
     Ok(())
 }
@@ -99,8 +98,8 @@ fn remove_proxy_settings(settings: &mut BTreeMap<String, Value>) -> bool {
     settings.len() != before
 }
 
-pub fn settings_match(proxy_url: &str) -> Result<bool> {
-    Ok(proxy_settings_match(&read()?, proxy_url))
+pub fn settings_match(settings_path: &std::path::Path, proxy_url: &str) -> Result<bool> {
+    Ok(proxy_settings_match(&read(settings_path)?, proxy_url))
 }
 
 fn proxy_settings_match(settings: &BTreeMap<String, Value>, proxy_url: &str) -> bool {
@@ -111,8 +110,8 @@ fn proxy_settings_match(settings: &BTreeMap<String, Value>, proxy_url: &str) -> 
         && settings.get(KEYS[4]) == Some(&Value::Bool(true))
 }
 
-pub fn clear_stale_managed_settings() -> Result<()> {
-    let settings = read()?;
+pub fn clear_stale_managed_settings(settings_path: &std::path::Path) -> Result<()> {
+    let settings = read(settings_path)?;
     let managed_signature = settings.get(KEYS[2]) == Some(&Value::String("on".into()))
         && settings.get(KEYS[3]) == Some(&Value::Bool(false))
         && settings.get(KEYS[4]) == Some(&Value::Bool(true));
@@ -123,7 +122,7 @@ pub fn clear_stale_managed_settings() -> Result<()> {
         .and_then(|url| url.host_str().map(str::to_owned))
         .is_some_and(|host| matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1"));
     if managed_signature && loopback {
-        clear_proxy_settings()?;
+        clear_proxy_settings(settings_path)?;
     }
     Ok(())
 }

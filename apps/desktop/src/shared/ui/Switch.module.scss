@@ -9,6 +9,7 @@
   transition: background 160ms ease;
 
   &[data-checked] { background: var(--vscode-button-background); }
+  &[data-tone="success"][data-checked] { background: var(--vscode-testing-iconPassed, #73c991); }
   &:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   &:disabled { opacity: 0.5; }
 

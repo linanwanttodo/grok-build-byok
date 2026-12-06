@@ -8,36 +8,39 @@ import { Card } from "../shared/ui/Card";
 import controls from "../shared/ui/Controls.module.scss";
 import { Icon } from "../shared/ui/Icon";
 import { TooltipTrigger } from "../shared/ui/TooltipTrigger";
-import { activityIcon, flatColorAboutIcon, flatColorAreaChartIcon, flatColorBarChartIcon, flatColorCrystalOscillatorIcon, flatColorOrganizationIcon, flatColorSalesPerformanceIcon, flatColorSettingsIcon, flatColorSmartphoneIcon, providerIcon, refreshIcon } from "../shared/ui/icons";
+import { flatColorAboutIcon, flatColorAreaChartIcon, flatColorBarChartIcon, flatColorOrganizationIcon, flatColorSalesPerformanceIcon, flatColorSettingsIcon, providerIcon, refreshIcon } from "../shared/ui/icons";
 import { VirtualList } from "../shared/virtual/VirtualList";
 import { appStore, useAppStore } from "../shared/store/appStore";
 import { useUpdateStore } from "../shared/store/updateStore";
 import styles from "./AppLayout.module.scss";
 import { PageActionsTarget } from "./PageActions";
+import { Switch } from "../shared/ui/Switch";
+import { ConfirmDialog } from "../shared/ui/ConfirmDialog";
 
 type MenuItem =
   | { kind: "page"; path: string; label: string; icon: IconifyIcon | string }
   | { kind: "group"; label: string };
 
-const keptAlivePages = ["/", "/calls", "/settings", "/aliases", "/harness/cursor", "/acp", "/sessions", "/plugins", "/tutorial", "/diagnostics", "/mobile"];
+const keptAlivePages = ["/", "/calls", "/settings", "/aliases", "/harness/cursor", "/plugins", "/tutorial", "/diagnostics"];
 
 export function AppLayout() {
-  const { busy, cursorHarness } = useAppStore();
+  const { busy, cursorBusy, cursorHarness } = useAppStore();
   const { availableVersion } = useUpdateStore();
   const location = useLocation();
   const [leftActionTarget, setLeftActionTarget] = useState<HTMLDivElement | null>(null);
   const [rightActionTarget, setRightActionTarget] = useState<HTMLDivElement | null>(null);
+  const [confirmKill, setConfirmKill] = useState(false);
+  // The takeover is on, but Cursor is not patched: every Agent run bypasses
+  // the local service. A Cursor update replaces main.js and drops the patch.
+  const routingBroken = Boolean(cursorHarness?.settings_applied && cursorHarness.patch && !cursorHarness.patch.applied);
   const menuItems: MenuItem[] = [
     { kind: "page", path: "/", label: t("数据概览"), icon: flatColorAreaChartIcon },
     { kind: "page", path: "/calls", label: t("调用详细"), icon: flatColorSalesPerformanceIcon },
     { kind: "group", label: t("模型配置") },
     { kind: "page", path: "/aliases", label: t("路由组"), icon: flatColorOrganizationIcon },
     { kind: "page", path: "/harness/cursor", label: "Agent", icon: cursorIconUrl },
-    { kind: "page", path: "/acp", label: "ACP", icon: flatColorCrystalOscillatorIcon },
     { kind: "group", label: t("设置") },
     { kind: "page", path: "/tutorial", label: t("使用教程"), icon: flatColorAboutIcon },
-    { kind: "page", path: "/mobile", label: t("移动端"), icon: flatColorSmartphoneIcon },
-    { kind: "page", path: "/sessions", label: t("会话"), icon: activityIcon },
     { kind: "page", path: "/plugins", label: t("插件配置"), icon: providerIcon },
     { kind: "page", path: "/diagnostics", label: t("诊断报告"), icon: flatColorBarChartIcon },
     { kind: "page", path: "/settings", label: t("系统设置"), icon: flatColorSettingsIcon },
@@ -63,15 +66,33 @@ export function AppLayout() {
               <span>{item.label}</span>
               {item.path === "/harness/cursor" && cursorHarness && <span
                 className={styles.menuStatusTag}
-                data-taken={cursorHarness.settings_applied || undefined}
-                title={t("仅表示本机代理配置，不验证 Remote SSH 连接。")}
+                data-taken={cursorHarness.settings_applied && !routingBroken || undefined}
+                data-broken={routingBroken || undefined}
+                title={routingBroken
+                  ? t("Cursor 升级会冲掉本地路由修复，Agent 请求会绕过本地后端。请到 Agent 页面重新应用修复。")
+                  : t("仅表示本机代理配置，不验证 Remote SSH 连接。")}
               >
-                {cursorHarness.settings_applied ? t("本地已接管") : t("本地未接管")}
+                {routingBroken
+                  ? t("本地路由未修复")
+                  : cursorHarness.settings_applied ? t("本地已接管") : t("本地未接管")}
               </span>}
               {item.path === "/settings" && availableVersion && <span className={styles.menuIndicatorDot} aria-hidden="true" />}
             </NavLink>
           </div>}
         </VirtualList>
+        <div className={styles.menuFooter}>
+          <span className={styles.menuFooterLabel} title={t("关闭会结束 Cursor 及其残留的 Agent 进程")}>grok-build</span>
+          <Switch
+            checked={cursorHarness?.cursor_processes_running ?? false}
+            disabled={busy || cursorBusy}
+            label={t("Cursor 进程运行中")}
+            tone="success"
+            onChange={(running) => {
+              if (running) void appStore.restartCursor();
+              else setConfirmKill(true);
+            }}
+          />
+        </div>
       </nav>
     </Card>
     <main className={styles.content}>
@@ -95,5 +116,18 @@ export function AppLayout() {
         />
       </PageActionsTarget.Provider>
     </main>
+    <ConfirmDialog
+      open={confirmKill}
+      title={t("结束所有 Cursor 进程？")}
+      cancelLabel={t("取消")}
+      confirmLabel={t("结束进程")}
+      onCancel={() => setConfirmKill(false)}
+      onConfirm={() => {
+        setConfirmKill(false);
+        void appStore.killCursorProcesses();
+      }}
+    >
+      <p>{t("会结束 Cursor 以及它留下的所有 Agent 进程，正在进行的对话会中断。")}</p>
+    </ConfirmDialog>
   </PageLayout>;
 }

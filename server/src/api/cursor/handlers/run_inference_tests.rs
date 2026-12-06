@@ -847,11 +847,17 @@ async fn start_mock_upstream() -> (String, Arc<AtomicUsize>, tokio::task::JoinHa
     (url, hits, server)
 }
 
-fn router_with_upstream(
-    store: Store,
-    provider: FakeProvider,
-    upstream: String,
-) -> (tempfile::TempDir, axum::Router, Arc<InferenceService>) {
+/// A registry whose Cursor upstream is a counting mock, with the knowledge
+/// root in a temporary directory.
+struct Rig {
+    directory: tempfile::TempDir,
+    registry: TransportRegistry,
+    clients: NetworkClients,
+    proxy: CursorProxy,
+    knowledge: KnowledgeService,
+}
+
+fn rig(store: Store, provider: FakeProvider, upstream: String) -> Rig {
     let directory = tempfile::tempdir().unwrap();
     let assets = PromptAssets::load(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -860,11 +866,73 @@ fn router_with_upstream(
     )
     .unwrap();
     let clients = NetworkClients::new(store.clone());
-    let registry = TransportRegistry::new(store, Arc::new(provider), PromptCompiler::new(assets));
-    let proxy = CursorProxy::with_upstream(clients, upstream);
-    let knowledge = KnowledgeService::with_root(directory.path().join("rules")).unwrap();
-    let (router, inference) = super::router_with_proxy(registry, proxy, knowledge);
-    (directory, router, inference)
+    Rig {
+        proxy: CursorProxy::with_upstream(clients.clone(), upstream),
+        clients,
+        registry: TransportRegistry::new(store, Arc::new(provider), PromptCompiler::new(assets)),
+        knowledge: KnowledgeService::with_root(directory.path().join("rules")).unwrap(),
+        directory,
+    }
+}
+
+fn router_with_upstream(
+    store: Store,
+    provider: FakeProvider,
+    upstream: String,
+) -> (tempfile::TempDir, axum::Router, Arc<InferenceService>) {
+    let rig = rig(store, provider, upstream);
+    let (router, inference) = super::router_with_proxy(rig.registry, rig.proxy, rig.knowledge);
+    (rig.directory, router, inference)
+}
+
+#[tokio::test]
+async fn agent_listener_serves_run_inference_locally() {
+    let (_directory, store) = temp_store().await;
+    let model = store.create_model(&model_input()).await.unwrap();
+    let (upstream, hits, _server) = start_mock_upstream().await;
+    let rig = rig(store, FakeProvider::default(), upstream);
+    let (_main, inference) =
+        super::router_with_proxy(rig.registry.clone(), rig.proxy.clone(), rig.knowledge);
+    let agent = crate::api::cursor::run_http2::router(
+        rig.registry,
+        rig.clients,
+        (*inference).clone(),
+        rig.proxy,
+    );
+    let message = pb::RunInferenceClientMessage {
+        message: Some(pb::run_inference_client_message::Message::RunRequest(
+            pb::RunInferenceRunRequest {
+                conversation_id: "bidi-agent-listener".into(),
+                requested_model: Some(pb::InferenceRequestedModel {
+                    model_id: model.model_hash.clone(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )),
+    };
+
+    let response = agent
+        .oneshot(
+            Request::post("/aiserver.v1.InferenceService/RunInference")
+                .header("x-request-id", "bidi-agent-listener")
+                .header(header::CONTENT_TYPE, "application/connect+proto")
+                .body(Body::from(connect::encode_message(&message).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Relaying this call would send the BYOK model id to Cursor, which
+    // rejects it as an unknown model.
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let ready = next_message(&mut stream).await;
+    let Some(pb::run_inference_server_message::Message::RunReady(ready)) = ready.message else {
+        panic!("expected run_ready from the agent listener");
+    };
+    assert_eq!(ready.resolved_model.unwrap().model_id, model.model_hash);
 }
 
 async fn append_raw(router: &axum::Router, body: Vec<u8>) {

@@ -6,8 +6,6 @@ import { useMessage } from "./shared/ui/message";
 import { AppFrame } from "./shell/AppFrame";
 import { AppLayout } from "./shell/AppLayout";
 import { AliasesPage } from "./features/aliases/AliasesPage";
-import { AcpPage } from "./features/acp/AcpPage";
-import { SessionsPage } from "./features/sessions/SessionsPage";
 import { CallsPage } from "./features/calls/CallsPage";
 import { CallDetailsPage } from "./features/calls/CallDetailsPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
@@ -15,7 +13,6 @@ import { CursorSettingsPage } from "./features/models/CursorSettingsPage";
 import { HomePage } from "./features/home/HomePage";
 import { PluginManagementPage } from "./features/plugins/PluginManagementPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
-import { MobilePairingPage } from "./features/mobile/MobilePairingPage";
 import { TutorialPage } from "./features/tutorial/TutorialPage";
 import { useAppStore } from "./shared/store/appStore";
 import { updateStore } from "./shared/store/updateStore";
@@ -34,12 +31,9 @@ export function App() {
               <Route path="calls" element={<CallsPage />} />
               <Route path="aliases" element={<AliasesPage />} />
               <Route path="harness/cursor" element={<CursorSettingsPage />} />
-              <Route path="acp" element={<AcpPage />} />
-              <Route path="sessions" element={<SessionsPage />} />
               <Route path="plugins" element={<PluginManagementPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="diagnostics" element={<DiagnosticsPage />} />
-              <Route path="mobile" element={<MobilePairingPage />} />
               <Route path="tutorial" element={<TutorialPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

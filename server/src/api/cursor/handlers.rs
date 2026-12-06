@@ -41,13 +41,26 @@ use crate::{
 const CURSOR_RENDERER_ORIGIN: &str = "vscode-file://vscode-app";
 const MAX_REQUEST_BODY_BYTES: usize = 64 << 20;
 
-pub fn router(
+/// Cursor's two HTTP entrances. They share one inference service, so a
+/// conversation is routed to the same place whichever entrance it arrives on.
+pub struct CursorRouters {
+    /// The local port. Unknown calls go to `api2.cursor.sh`.
+    pub main: Router,
+    /// The HTTP/2 agent listener. Unknown calls go to `agentn.api5.cursor.sh`.
+    pub agent: Router,
+}
+
+pub fn routers(
     registry: TransportRegistry,
     clients: crate::network::NetworkClients,
-) -> Result<Router> {
-    let proxy = CursorProxy::cursor(clients);
+) -> Result<CursorRouters> {
+    let proxy = CursorProxy::cursor(clients.clone());
     let knowledge = knowledge::KnowledgeService::managed()?;
-    Ok(router_with_proxy(registry, proxy, knowledge).0)
+    let (main, inference) = router_with_proxy(registry.clone(), proxy.clone(), knowledge);
+    Ok(CursorRouters {
+        main,
+        agent: run_http2::router(registry, clients, (*inference).clone(), proxy),
+    })
 }
 
 fn router_with_proxy(
@@ -69,7 +82,7 @@ fn router_with_proxy(
         )
         .route(
             "/aiserver.v1.InferenceService/RunInference",
-            post(run_inference_bidi_handler),
+            post(run_inference_bidi),
         )
         .route("/aiserver.v1.BidiService/BidiAppend", post(bidi_handler))
         .route(
@@ -475,7 +488,7 @@ static NEXT_BIDI_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 /// Cursor's HTTP/2 agent transport streams `RunInferenceClientMessage` frames
 /// on this bidi RPC. Start the run from the first frame, forward later client
 /// frames, and stream the server frames the same way the SSE route does.
-async fn run_inference_bidi_handler(
+pub(super) async fn run_inference_bidi(
     Extension(inference_service): Extension<InferenceService>,
     Extension(proxy): Extension<CursorProxy>,
     request: Request<Body>,

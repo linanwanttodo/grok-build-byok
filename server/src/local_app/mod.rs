@@ -30,7 +30,12 @@ use crate::{
     Error, Result,
 };
 
-use self::{agent_tls::AgentEndpoint, ca::CaManager, proxy::ProxyRuntime};
+use self::{
+    agent_tls::AgentEndpoint,
+    ca::CaManager,
+    cursor_patch::{CursorInstall, CursorPatchStatus},
+    proxy::ProxyRuntime,
+};
 
 pub(crate) fn proxy_host_allowed(host: &str) -> bool {
     proxy::is_cursor_host(host)
@@ -60,6 +65,26 @@ pub(crate) fn local_cursor_authorization() -> String {
     format!("Bearer {}", account::local_token().unwrap())
 }
 
+/// Persists `test-backend-url` for a Cursor that is started without arguments.
+/// The argument only reaches the renderer of a patched Cursor; without the
+/// patch every Agent run bypasses this service, which the user would otherwise
+/// only notice as missing models or a rejected model id.
+fn persist_backend_argument(cursor: &CursorInstall, service_url: &str) {
+    let patch = cursor.status();
+    if patch.applied {
+        if let Err(error) = cursor.write_argv_entry(service_url) {
+            tracing::warn!(%error, "failed to persist the Cursor backend argument");
+        }
+        return;
+    }
+    // A Cursor update replaces main.js and drops the patch.
+    tracing::warn!(
+        version = ?patch.version,
+        error = ?patch.error,
+        "Cursor is not patched: Agent runs bypass the local service until the fix is applied again in the desktop app"
+    );
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaState {
@@ -87,6 +112,11 @@ pub struct CursorHarnessStatus {
     pub settings_applied: bool,
     pub proxy_url: Option<String>,
     pub ca_install_command: Option<String>,
+    /// Whether the Cursor IDE or a leftover agent worker is running.
+    pub cursor_processes_running: bool,
+    /// State of the `main.js` patch that routes Agent runs to this service.
+    /// `None` when this build does not manage Cursor.
+    pub patch: Option<CursorPatchStatus>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -103,6 +133,11 @@ struct Inner {
     store: Store,
     manage_cursor: bool,
     ca: CaManager,
+    /// This user's Cursor `settings.json` and account database.
+    settings_path: PathBuf,
+    state_db_path: PathBuf,
+    /// The Cursor installation this harness patches and launches.
+    cursor: CursorInstall,
     ca_initialization: Mutex<()>,
     backend_addr: RwLock<Option<SocketAddr>>,
     agent_router: RwLock<Option<axum::Router>>,
@@ -110,6 +145,10 @@ struct Inner {
     proxy: Mutex<ProxyRuntime>,
     agent: Mutex<Option<AgentEndpoint>>,
     supervisor_started: AtomicBool,
+    /// Latched when the process starts exiting. Nothing may start the takeover
+    /// again afterwards: a proxy revived during shutdown would leave Cursor
+    /// pointed at a port that dies with the process.
+    shutting_down: AtomicBool,
     /// Serializes stop/sync/launch sequences from the UI and the explicit
     /// restart action.
     cursor_control: Mutex<()>,
@@ -117,11 +156,33 @@ struct Inner {
 
 impl CursorHarness {
     pub fn new(store: Store, manage_cursor: bool) -> Result<Self> {
+        Self::with_locations(
+            store,
+            manage_cursor,
+            CaManager::managed()?,
+            settings::path()?,
+            account::state_db_path()?,
+            CursorInstall::detected(),
+        )
+    }
+
+    /// Tests pass temporary locations so no real Cursor file is changed.
+    fn with_locations(
+        store: Store,
+        manage_cursor: bool,
+        ca: CaManager,
+        settings_path: PathBuf,
+        state_db_path: PathBuf,
+        cursor: CursorInstall,
+    ) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(Inner {
                 store,
                 manage_cursor,
-                ca: CaManager::managed()?,
+                ca,
+                settings_path,
+                state_db_path,
+                cursor,
                 ca_initialization: Mutex::new(()),
                 backend_addr: RwLock::new(None),
                 agent_router: RwLock::new(None),
@@ -129,9 +190,19 @@ impl CursorHarness {
                 proxy: Mutex::new(ProxyRuntime::default()),
                 agent: Mutex::new(None),
                 supervisor_started: AtomicBool::new(false),
+                shutting_down: AtomicBool::new(false),
                 cursor_control: Mutex::new(()),
             }),
         })
+    }
+
+    /// Keeps the takeover stopped for the rest of the process.
+    pub fn begin_shutdown(&self) {
+        self.inner.shutting_down.store(true, Ordering::Release);
+    }
+
+    fn is_shutting_down(&self) -> bool {
+        self.inner.shutting_down.load(Ordering::Acquire)
     }
 
     pub fn set_backend_addr(&self, addr: SocketAddr) {
@@ -177,6 +248,9 @@ impl CursorHarness {
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 interval.tick().await;
+                if harness.is_shutting_down() {
+                    break;
+                }
                 if let Err(error) = harness.supervise_once().await {
                     tracing::warn!(%error, "failed to supervise Cursor proxy");
                 }
@@ -185,7 +259,10 @@ impl CursorHarness {
     }
 
     async fn supervise_once(&self) -> Result<()> {
-        if !self.inner.manage_cursor || !self.inner.store.cursor_takeover_enabled().await? {
+        if !self.inner.manage_cursor
+            || self.is_shutting_down()
+            || !self.inner.store.cursor_takeover_enabled().await?
+        {
             return Ok(());
         }
         if !matches!(self.inner.ca.state()?, CaState::Ready) {
@@ -204,7 +281,7 @@ impl CursorHarness {
             return Ok(());
         }
         if let Some(proxy_url) = proxy_url {
-            if !settings::settings_match(&proxy_url)? {
+            if !settings::settings_match(&self.inner.settings_path, &proxy_url)? {
                 // Serialize with `disable()` (which stops and clears settings
                 // under the same proxy lock) and re-check the takeover state
                 // under the lock before writing.
@@ -215,14 +292,14 @@ impl CursorHarness {
                 let Some(live_url) = proxy.url() else {
                     return Ok(());
                 };
-                if settings::settings_match(&live_url)? {
+                if settings::settings_match(&self.inner.settings_path, &live_url)? {
                     return Ok(());
                 }
                 tracing::warn!(
                     proxy_url = live_url,
                     "Cursor proxy settings drifted; restoring the local proxy"
                 );
-                apply_cursor_configuration(&live_url).await?;
+                self.apply_cursor_configuration(&live_url).await?;
             }
         }
         Ok(())
@@ -241,7 +318,7 @@ impl CursorHarness {
         {
             return Ok(());
         }
-        settings::clear_stale_managed_settings()
+        settings::clear_stale_managed_settings(&self.inner.settings_path)
     }
 
     /// Restores an already-enabled takeover at process startup without
@@ -261,7 +338,7 @@ impl CursorHarness {
             tracing::info!("Cursor takeover is enabled but the local CA is not ready");
             return Ok(());
         }
-        let previous_proxy_url = settings::proxy_url().unwrap_or(None);
+        let previous_proxy_url = settings::proxy_url(&self.inner.settings_path).unwrap_or(None);
         self.ensure_proxy().await?;
         self.ensure_supervisor();
         let proxy_url = self.live_proxy_url().await;
@@ -274,13 +351,14 @@ impl CursorHarness {
             if let Err(error) = process::install_launcher_override(&service_url).await {
                 tracing::warn!(%error, "failed to install the Cursor launcher override");
             }
-            // Cursor rewrites argv.json on exit. Without the argument the
-            // renderer patch injects undefined and every Agent run falls back
-            // to the official backend.
-            if cursor_patch::status().applied {
-                if let Err(error) = cursor_patch::write_argv_entry(&service_url) {
-                    tracing::warn!(%error, "failed to persist the Cursor backend argument");
-                }
+            // Cursor rewrites argv.json on exit, so the argument is persisted
+            // again at every startup.
+            let cursor = self.inner.cursor.clone();
+            if let Err(error) =
+                tokio::task::spawn_blocking(move || persist_backend_argument(&cursor, &service_url))
+                    .await
+            {
+                tracing::warn!(%error, "failed to persist the Cursor backend argument");
             }
         }
         let service_url = self.backend_url();
@@ -305,7 +383,12 @@ impl CursorHarness {
             return Ok(());
         }
         let service_url = self.backend_url();
-        let result = model_cache::sync_with(&self.inner.store, service_url.as_deref()).await;
+        let result = model_cache::sync_with(
+            &self.inner.store,
+            &self.inner.state_db_path,
+            service_url.as_deref(),
+        )
+        .await;
         match result {
             Ok(_) => Ok(()),
             Err(error) => {
@@ -329,6 +412,7 @@ impl CursorHarness {
             && self.inner.store.cursor_takeover_enabled().await?
             && matches!(ca, CaState::Ready)
             && self.inner.backend_addr.read().is_some()
+            && !self.is_shutting_down()
         {
             self.enable().await?;
             self.ensure_supervisor();
@@ -337,13 +421,40 @@ impl CursorHarness {
         let proxy_url = proxy.url();
         let settings_applied = proxy_url
             .as_deref()
-            .map(settings::settings_match)
+            .map(|url| settings::settings_match(&self.inner.settings_path, url))
             .transpose()?
             .unwrap_or(false);
         let integration = match (proxy.running(), settings_applied) {
             (false, false) => IntegrationState::Disabled,
             (true, true) => IntegrationState::Enabled,
             _ => IntegrationState::Degraded,
+        };
+        let cursor_processes_running = if self.inner.manage_cursor {
+            match process::cursor_processes_running().await {
+                Ok(running) => running,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to inspect Cursor processes");
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        // Reading the Cursor bundle is a multi-megabyte synchronous scan; keep
+        // it off the async worker that serves the status poll.
+        let patch = if self.inner.manage_cursor {
+            let cursor = self.inner.cursor.clone();
+            Some(
+                tokio::task::spawn_blocking(move || cursor.status())
+                    .await
+                    .unwrap_or_else(|error| {
+                        CursorPatchStatus::unavailable(format!(
+                            "Cursor patch inspection task failed: {error}"
+                        ))
+                    }),
+            )
+        } else {
+            None
         };
         Ok(CursorHarnessStatus {
             platform: std::env::consts::OS,
@@ -358,7 +469,13 @@ impl CursorHarness {
             } else {
                 None
             },
+            cursor_processes_running,
+            patch,
         })
+    }
+
+    pub fn cursor_install(&self) -> CursorInstall {
+        self.inner.cursor.clone()
     }
 
     pub async fn initialize_ca(&self) -> Result<CursorHarnessStatus> {
@@ -445,6 +562,23 @@ impl CursorHarness {
         Ok(())
     }
 
+    /// Kills the Cursor IDE and every agent worker it left behind. The workers
+    /// outlive the IDE — systemd re-adopts them — and keep their previous
+    /// backend connection, which makes Agent runs fail until they are gone.
+    pub async fn kill_cursor_processes(&self) -> Result<()> {
+        if !self.inner.manage_cursor {
+            return Err(Error::Config(
+                "Cursor takeover is managed by the desktop app".into(),
+            ));
+        }
+        let _control = self.inner.cursor_control.lock().await;
+        if let Err(error) = process::stop_cursor().await {
+            crate::diagnostics::capture_process_error("kill_cursor_processes", &error);
+            return Err(error);
+        }
+        Ok(())
+    }
+
     async fn record_cursor_version(&self) {
         match process::cursor_version().await {
             Ok(Some(version)) => {
@@ -471,9 +605,12 @@ impl CursorHarness {
         if !self.inner.store.cursor_takeover_enabled().await? {
             return Err(Error::Config("Cursor takeover is not enabled".into()));
         }
+        if self.is_shutting_down() {
+            return Err(Error::Config("Cursor takeover is shutting down".into()));
+        }
         if !matches!(self.inner.ca.state()?, CaState::Ready) {
             return Err(Error::Config(
-                "initialize and trust the CA before enabling Cursor".into(),
+                "initialize and trust the CA before enabling Cursor takeover".into(),
             ));
         }
         let backend_addr = self
@@ -482,15 +619,16 @@ impl CursorHarness {
             .read()
             .ok_or_else(|| Error::Config("desktop management server is not ready".into()))?;
         let mut proxy = self.inner.proxy.lock().await;
-        // `disable()` flips the takeover flag before taking this lock. Re-check
-        // under the lock so a supervisor tick that raced with disable cannot
-        // start a proxy after takeover was turned off.
-        if !self.inner.store.cursor_takeover_enabled().await? {
+        // `disable()` flips the takeover flag before taking this lock, and
+        // `begin_shutdown()` latches before the shutdown path calls it. Re-check
+        // both under the lock so a tick or a status poll that queued behind a
+        // stopping proxy cannot start one after it.
+        if !self.inner.store.cursor_takeover_enabled().await? || self.is_shutting_down() {
             return Err(Error::Config("Cursor takeover is not enabled".into()));
         }
         if proxy.running() {
             if let Some(url) = proxy.url() {
-                apply_cursor_configuration(&url).await?;
+                self.apply_cursor_configuration(&url).await?;
             }
             drop(proxy);
             self.start_agent_listener().await;
@@ -511,7 +649,7 @@ impl CursorHarness {
             proxy.stop().await;
             return Err(error);
         }
-        if let Err(error) = apply_cursor_configuration(&url).await {
+        if let Err(error) = self.apply_cursor_configuration(&url).await {
             proxy.stop().await;
             return Err(error);
         }
@@ -572,14 +710,14 @@ impl CursorHarness {
         // takeover was disabled.
         let mut proxy = self.inner.proxy.lock().await;
         proxy.stop().await;
-        settings::clear_proxy_settings()?;
+        settings::clear_proxy_settings(&self.inner.settings_path)?;
         Ok(was_running)
     }
-}
 
-async fn apply_cursor_configuration(proxy_url: &str) -> Result<()> {
-    account::inject_if_missing().await?;
-    settings::write_proxy_settings(proxy_url)
+    async fn apply_cursor_configuration(&self, proxy_url: &str) -> Result<()> {
+        account::inject_if_missing(&self.inner.state_db_path).await?;
+        settings::write_proxy_settings(&self.inner.settings_path, proxy_url)
+    }
 }
 
 #[cfg(test)]
@@ -613,6 +751,46 @@ mod tests {
         assert_eq!(status.proxy_url, None);
     }
 
+    #[test]
+    fn startup_persists_the_backend_argument_only_for_a_patched_cursor() {
+        use super::{cursor_patch::CursorInstall, persist_backend_argument};
+
+        const PATCHED: &str = concat!(
+            "createInstance(aI,{",
+            "\"test-backend-url\":this.environmentMainService.args[\"test-backend-url\"],",
+            "state:g,extensionDevelopmentPath:h.extensionDevelopmentPath});",
+            "const r=known.filter(s=>e[s]!==void 0);if(r.length===0||t()||true)return e;"
+        );
+        const UNPATCHED: &str = concat!(
+            "createInstance(aI,{state:g,extensionDevelopmentPath:h.extensionDevelopmentPath});",
+            "const r=known.filter(s=>e[s]!==void 0);if(r.length===0||t())return e;"
+        );
+
+        /// A Cursor installation under a temporary home.
+        fn install_with(main_js: &str) -> (tempfile::TempDir, CursorInstall) {
+            let home = tempfile::tempdir().unwrap();
+            let app = home.path().join("resources/app");
+            std::fs::create_dir_all(app.join("out")).unwrap();
+            std::fs::write(app.join("out/main.js"), main_js).unwrap();
+            std::fs::create_dir_all(home.path().join(".cursor")).unwrap();
+            let cursor = CursorInstall::in_home(home.path());
+            (home, cursor)
+        }
+
+        let (home, cursor) = install_with(PATCHED);
+        persist_backend_argument(&cursor, "http://127.0.0.1:16699");
+        let argv = std::fs::read_to_string(home.path().join(".cursor/argv.json")).unwrap();
+        let argv: serde_json::Value = serde_json::from_str(&argv).unwrap();
+        assert_eq!(argv["test-backend-url"], "http://127.0.0.1:16699");
+
+        let (home, cursor) = install_with(UNPATCHED);
+        persist_backend_argument(&cursor, "http://127.0.0.1:16699");
+        assert!(
+            !home.path().join(".cursor/argv.json").exists(),
+            "an unpatched Cursor must not be pointed at the backend"
+        );
+    }
+
     #[tokio::test]
     async fn standalone_management_calls_are_rejected_without_state_changes() {
         let (_directory, harness) = standalone_harness().await;
@@ -623,5 +801,74 @@ mod tests {
         assert!(harness.set_enabled(false).await.is_err());
         assert!(harness.restart_cursor().await.is_err());
         assert_eq!(harness.proxy_port().await, None);
+    }
+
+    /// Linux answers CA trust from a file, so the scenario can trust a freshly
+    /// generated CA without touching the OS trust store or any real Cursor file.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn shutdown_keeps_the_takeover_stopped() {
+        use super::{cursor_patch::CursorInstall, settings, CaManager};
+        use crate::store::Store;
+
+        let home = tempfile::tempdir().unwrap();
+        let trust = home.path().join("trust");
+        let ca = CaManager::in_directory(home.path().join("ca"), trust.join("ca.crt"));
+        ca.initialize_local().unwrap();
+        std::fs::create_dir_all(&trust).unwrap();
+        std::fs::copy(home.path().join("ca").join("ca.crt"), trust.join("ca.crt")).unwrap();
+        assert!(matches!(ca.state().unwrap(), CaState::Ready));
+
+        let store = Store::connect(&format!(
+            "sqlite://{}",
+            home.path().join("harness.db").display()
+        ))
+        .await
+        .unwrap();
+        let settings_path = home.path().join("settings.json");
+        let harness = CursorHarness::with_locations(
+            store.clone(),
+            true,
+            ca,
+            settings_path.clone(),
+            home.path().join("state.vscdb"),
+            CursorInstall::in_home(home.path()),
+        )
+        .unwrap();
+        harness.set_backend_addr("127.0.0.1:16699".parse().unwrap());
+        harness.set_agent_router(axum::Router::new());
+        store.set_proxy_port(0).await.unwrap();
+        store.set_cursor_takeover_enabled(true).await.unwrap();
+
+        // The desktop UI's status poll starts the takeover.
+        let status = harness.status().await.unwrap();
+        assert!(matches!(status.integration, IntegrationState::Enabled));
+        assert!(settings::proxy_url(&settings_path).unwrap().is_some());
+
+        // Process shutdown latches first, then stops the takeover; the process
+        // then takes time to exit.
+        harness.begin_shutdown();
+        harness.disable().await.unwrap();
+        assert!(harness.proxy_port().await.is_none());
+        assert!(settings::proxy_url(&settings_path).unwrap().is_none());
+        assert!(
+            harness.enable().await.is_err(),
+            "enable must refuse to start"
+        );
+
+        // Everything that still runs during the exit window: the supervisor's
+        // next tick and the UI status poll.
+        harness.supervise_once().await.unwrap();
+        let status = harness.status().await.unwrap();
+
+        assert!(
+            harness.proxy_port().await.is_none(),
+            "the takeover was revived during shutdown"
+        );
+        assert!(
+            settings::proxy_url(&settings_path).unwrap().is_none(),
+            "Cursor was pointed at the proxy again during shutdown"
+        );
+        assert!(matches!(status.integration, IntegrationState::Disabled));
     }
 }

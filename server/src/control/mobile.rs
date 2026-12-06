@@ -123,7 +123,6 @@ async fn session(socket: axum::extract::ws::WebSocket, service: ControlService) 
     let _ = out_tx.send(CONNECTED_HINT.into()).await;
     let mut events = crate::control::acp::subscribe_events();
     let cancellations: Arc<Mutex<HashMap<u64, CancellationToken>>> = Arc::default();
-    let terminals: Arc<Mutex<HashMap<u64, super::terminal::Terminal>>> = Arc::default();
     let grok_subscriptions = super::grok::Subscriptions::default();
     loop {
         tokio::select! {
@@ -178,18 +177,6 @@ async fn session(socket: axum::extract::ws::WebSocket, service: ControlService) 
                             }
                         }
                     }
-                    "terminal_open" => {
-                        let reply = open_terminal(&request, &terminals, &out_tx);
-                        if sink.send(Message::Text(reply.to_string().into())).await.is_err() {
-                            return;
-                        }
-                    }
-                    "terminal_input" | "terminal_resize" | "terminal_close" => {
-                        let reply = handle_terminal(&request, &terminals);
-                        if sink.send(Message::Text(reply.to_string().into())).await.is_err() {
-                            return;
-                        }
-                    }
                     "grok_subscribe" => {
                         let mut reply = super::grok::subscribe(
                             &service,
@@ -237,67 +224,6 @@ async fn session(socket: axum::extract::ws::WebSocket, service: ControlService) 
                 }
             }
         }
-    }
-}
-
-fn open_terminal(
-    request: &Value,
-    terminals: &Arc<Mutex<HashMap<u64, super::terminal::Terminal>>>,
-    output: &tokio::sync::mpsc::Sender<String>,
-) -> Value {
-    let id = request.get("id").cloned();
-    let Some(key) = request.get("id").and_then(Value::as_u64) else {
-        return json!({ "type": "error", "data": "terminal_open 需要 id" });
-    };
-    let data = request.get("data").cloned().unwrap_or(Value::Null);
-    let cols = data.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
-    let rows = data.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
-    match super::terminal::Terminal::open(key, cols, rows, output.clone()) {
-        Ok(terminal) => {
-            terminals.lock().expect("terminals").insert(key, terminal);
-            json!({ "type": "terminal_opened", "id": id, "data": { "terminal_id": key } })
-        }
-        Err(error) => json!({ "type": "error", "id": id, "data": error.to_string() }),
-    }
-}
-
-fn handle_terminal(
-    request: &Value,
-    terminals: &Arc<Mutex<HashMap<u64, super::terminal::Terminal>>>,
-) -> Value {
-    let kind = request
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let id = request.get("id").cloned();
-    let data = request.get("data").cloned().unwrap_or(Value::Null);
-    let Some(terminal_id) = data.get("terminal_id").and_then(Value::as_u64) else {
-        return json!({ "type": "error", "id": id, "data": "terminal_id is required" });
-    };
-    let mut terminals = terminals.lock().expect("terminals");
-    if kind == "terminal_close" {
-        terminals.remove(&terminal_id);
-        return json!({ "type": "terminal_ack", "id": id, "data": { "terminal_id": terminal_id } });
-    }
-    let Some(terminal) = terminals.get_mut(&terminal_id) else {
-        return json!({ "type": "error", "id": id, "data": "unknown terminal" });
-    };
-    let result = match kind {
-        "terminal_input" => {
-            terminal.write(data.get("data").and_then(Value::as_str).unwrap_or_default())
-        }
-        "terminal_resize" => {
-            let cols = data.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
-            let rows = data.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
-            terminal.resize(cols, rows)
-        }
-        _ => Ok(()),
-    };
-    match result {
-        Ok(()) => {
-            json!({ "type": "terminal_ack", "id": id, "data": { "terminal_id": terminal_id } })
-        }
-        Err(error) => json!({ "type": "error", "id": id, "data": error.to_string() }),
     }
 }
 
@@ -460,6 +386,20 @@ async fn handle(service: &ControlService, request: Value) -> Value {
                 Ok(sessions) => json!({ "type": "sessions_deleted", "data": sessions }),
                 Err(error) => error_value(&error),
             }
+        }
+        "acp_agent_reply" => {
+            let id = request
+                .get("data")
+                .and_then(|data| data.get("id"))
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            let result = request
+                .get("data")
+                .and_then(|data| data.get("result"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let delivered = crate::control::acp::resolve_agent_request(id, result).await;
+            json!({ "type": "acp_agent_replied", "data": { "delivered": delivered } })
         }
         "acp_agents" => {
             let command = service.store().acp_agent_command().await.ok().flatten();

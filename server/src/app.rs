@@ -113,11 +113,9 @@ impl App {
             control.set_diagnostics(hub);
         }
         let harness = control.cursor_harness().clone();
-        harness.set_agent_router(api::cursor::run_http2::router(
-            registry.clone(),
-            clients.clone(),
-        ));
-        let mut router = api::router(registry.clone(), clients)?.merge(byok);
+        let routes = api::cursor::routers(registry.clone(), clients.clone())?;
+        harness.set_agent_router(routes.agent);
+        let mut router = routes.main.merge(byok);
         router = match &config.console {
             Some(ConsoleSource::Directory(directory)) => {
                 router.merge(control::web_router(control.clone(), directory))
@@ -214,19 +212,12 @@ impl App {
 
         tokio::select! {
             result = &mut server => {
-                if manage_cursor {
-                    if let Err(error) = harness.disable().await {
-                        tracing::warn!(%error, "failed to disable Cursor harness after server stop");
-                    }
-                }
-                result?
+                let outcome = result;
+                stop_cursor_takeover(manage_cursor, &harness).await;
+                outcome?
             },
             () = shutdown.cancelled() => {
-                if manage_cursor {
-                    if let Err(error) = harness.disable().await {
-                        tracing::warn!(%error, "failed to disable Cursor harness during shutdown");
-                    }
-                }
+                stop_cursor_takeover(manage_cursor, &harness).await;
                 registry.shutdown().await;
                 match tokio::time::timeout(Duration::from_secs(10), &mut server).await {
                     Ok(result) => result?,
@@ -235,6 +226,19 @@ impl App {
             }
         }
         Ok(())
+    }
+}
+
+/// Latches the shutdown state before stopping the takeover, so the proxy
+/// supervisor and the UI status poll cannot restart it while the server
+/// drains and leave Cursor pointing at a dead proxy port.
+async fn stop_cursor_takeover(manage_cursor: bool, harness: &CursorHarness) {
+    if !manage_cursor {
+        return;
+    }
+    harness.begin_shutdown();
+    if let Err(error) = harness.disable().await {
+        tracing::warn!(%error, "failed to disable Cursor harness during shutdown");
     }
 }
 

@@ -12,7 +12,7 @@ use std::process::Command;
 
 use serde::Serialize;
 
-use crate::{Error, Result};
+use crate::{local_app::cursor_patch::CursorInstall, Error, Result};
 
 const UPDATE_MODE_KEY: &str = "update.mode";
 #[cfg(target_os = "linux")]
@@ -32,7 +32,7 @@ pub struct VersionKeeperStatus {
 
 pub fn status() -> VersionKeeperStatus {
     let platform = std::env::consts::OS.to_string();
-    let version = crate::local_app::cursor_patch::installed_version();
+    let version = CursorInstall::detected().version();
     let package_held = package_held();
     let settings = user_settings_path();
     let update_mode_disabled = settings

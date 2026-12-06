@@ -1,5 +1,8 @@
 //! Installs and manages the local certificate authority.
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[cfg(target_os = "macos")]
 use std::process::Command;
@@ -26,6 +29,8 @@ use super::CaState;
 #[derive(Clone)]
 pub struct CaManager {
     dir: PathBuf,
+    /// The OS trust store entry that must hold a copy of `ca.crt`.
+    anchor: PathBuf,
 }
 
 pub struct LoadedCa {
@@ -34,9 +39,16 @@ pub struct LoadedCa {
 
 impl CaManager {
     pub fn managed() -> Result<Self> {
-        Ok(Self {
-            dir: managed_data_dir()?.join("ca"),
-        })
+        Ok(Self::in_directory(
+            managed_data_dir()?.join("ca"),
+            system_anchor_file(),
+        ))
+    }
+
+    /// Tests pass a temporary directory and trust store so no real CA or OS
+    /// trust setting is changed.
+    pub(super) fn in_directory(dir: PathBuf, anchor: PathBuf) -> Self {
+        Self { dir, anchor }
     }
 
     fn cert_path(&self) -> PathBuf {
@@ -60,7 +72,7 @@ impl CaManager {
                 if parse_issuer(&cert, &key).is_err() {
                     return Ok(CaState::Invalid);
                 }
-                Ok(if is_installed(&cert)? {
+                Ok(if is_installed(&cert, &self.anchor)? {
                     CaState::Ready
                 } else {
                     CaState::Untrusted
@@ -91,15 +103,12 @@ impl CaManager {
                 "certutil -user -addstore -f Root \"{}\"",
                 self.cert_path().display()
             )),
-            "linux" => {
-                let anchor = linux_anchor_file();
-                Some(format!(
-                    "sudo cp '{}' '{}' && sudo {}",
-                    path,
-                    anchor.display(),
-                    linux_refresh_command()
-                ))
-            }
+            "linux" => Some(format!(
+                "sudo cp '{}' '{}' && sudo {}",
+                path,
+                self.anchor.display(),
+                linux_refresh_command(&self.anchor)
+            )),
             _ => None,
         }
     }
@@ -191,7 +200,7 @@ fn fingerprint(cert: &str) -> Result<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn is_installed(cert: &str) -> Result<bool> {
+fn is_installed(cert: &str, _anchor: &Path) -> Result<bool> {
     let fingerprint = fingerprint(cert)?;
     for keychain in ["login.keychain-db", "/Library/Keychains/System.keychain"] {
         let output = Command::new("security")
@@ -206,13 +215,13 @@ fn is_installed(cert: &str) -> Result<bool> {
 }
 
 #[cfg(target_os = "windows")]
-fn is_installed(cert: &str) -> Result<bool> {
+fn is_installed(cert: &str, _anchor: &Path) -> Result<bool> {
     windows::is_installed(cert)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn is_installed(cert: &str) -> Result<bool> {
-    match fs::read_to_string(linux_anchor_file()) {
+fn is_installed(cert: &str, anchor: &Path) -> Result<bool> {
+    match fs::read_to_string(anchor) {
         Ok(installed) => Ok(installed.trim() == cert.trim()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
@@ -221,7 +230,12 @@ fn is_installed(cert: &str) -> Result<bool> {
 
 const LINUX_ANCHOR_NAME: &str = "cursor-byok-local-ca.crt";
 
-fn linux_anchor_file() -> PathBuf {
+/// Where the OS keeps the trusted copy of `ca.crt`. macOS and Windows answer
+/// trust from their own key stores, so the anchor is unused there.
+fn system_anchor_file() -> PathBuf {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        return PathBuf::new();
+    }
     if PathBuf::from("/etc/pki/ca-trust/source/anchors").is_dir() {
         PathBuf::from("/etc/pki/ca-trust/source/anchors").join(LINUX_ANCHOR_NAME)
     } else if PathBuf::from("/etc/ca-certificates/trust-source/anchors").is_dir() {
@@ -231,8 +245,8 @@ fn linux_anchor_file() -> PathBuf {
     }
 }
 
-fn linux_refresh_command() -> &'static str {
-    match linux_anchor_file().parent().and_then(|dir| dir.to_str()) {
+fn linux_refresh_command(anchor: &Path) -> &'static str {
+    match anchor.parent().and_then(|dir| dir.to_str()) {
         Some("/usr/local/share/ca-certificates") => "update-ca-certificates",
         _ => "update-ca-trust extract",
     }

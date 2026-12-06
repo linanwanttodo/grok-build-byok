@@ -1,16 +1,15 @@
 //! Implements Cursor analytics endpoints and event handling.
 use axum::{
-    body::{to_bytes, Body, Bytes},
+    body::{to_bytes, Body},
     extract::Extension,
     http::{header, HeaderValue, Request, Response, StatusCode},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use bytes::{BufMut, BytesMut};
 use prost::Message;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{api::cursor::proxy, local_app, Error, Result};
+use crate::{api::cursor::proxy, cursor::protocol::connect, local_app, Error, Result};
 
 pub const BOOTSTRAP_STATSIG_PATH: &str = "/aiserver.v1.AnalyticsService/BootstrapStatsig";
 const AGENT_RETRIES_GATE: &str = "nal_agent_retries";
@@ -93,8 +92,8 @@ async fn patch_upstream(
     store: &crate::store::Store,
     response: proxy::BufferedResponse,
 ) -> Result<Response<Body>> {
-    let (framed, payload) = unary_payload(&response.body)?;
-    let mut message = BootstrapStatsigResponse::decode(payload)?;
+    let (framed, payload) = connect::unary_payload(&response.body)?;
+    let mut message = BootstrapStatsigResponse::decode(payload.as_ref())?;
     let mut config = serde_json::from_str::<Value>(&message.config)?;
     // 保存 Cursor 的原始配置：本地兜底时以它为基线，新增的门控会自然出现。
     if let Err(error) = store.set_statsig_cache(&message.config).await {
@@ -102,7 +101,7 @@ async fn patch_upstream(
     }
     enable_agent_retries(&mut config)?;
     message.config = serde_json::to_string(&config)?;
-    Ok(response.with_body(encode_unary(&message, framed)))
+    Ok(response.with_body(connect::encode_unary(&message, framed)?))
 }
 
 async fn local_response(
@@ -247,35 +246,6 @@ fn gate_value(name: &str, value: bool) -> Value {
         "id_type": "userID",
         "idType": "userID"
     })
-}
-
-fn unary_payload(body: &Bytes) -> Result<(bool, &[u8])> {
-    if body.len() < 5 {
-        return Ok((false, body));
-    }
-    let flags = body[0];
-    let length = u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as usize;
-    if length != body.len() - 5 {
-        return Ok((false, body));
-    }
-    if flags != 0 {
-        return Err(Error::Protocol(format!(
-            "cannot patch compressed or terminal Statsig frame: flags={flags}"
-        )));
-    }
-    Ok((true, &body[5..]))
-}
-
-fn encode_unary(message: &impl Message, framed: bool) -> Bytes {
-    let payload = message.encode_to_vec();
-    if !framed {
-        return Bytes::from(payload);
-    }
-    let mut output = BytesMut::with_capacity(5 + payload.len());
-    output.put_u8(0);
-    output.put_u32(payload.len() as u32);
-    output.extend_from_slice(&payload);
-    output.freeze()
 }
 
 #[cfg(test)]

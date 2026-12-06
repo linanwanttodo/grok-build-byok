@@ -1,6 +1,7 @@
 //! Caches official Cursor subagent model slugs per auth token.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
@@ -16,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     api::cursor::proxy::{self, CursorProxy},
-    cursor::protocol::proto::inference as pb,
+    cursor::protocol::{connect::unary_payload, proto::inference as pb},
     Error, Result,
 };
 
@@ -341,24 +342,39 @@ async fn fetch_available_models(
             upstream.status
         )));
     }
-    let payload = unary_payload(&upstream.body)?;
-    decode_available_models(payload)
+    let payload = available_models_payload(&upstream.body);
+    decode_available_models(&payload)
 }
 
-fn unary_payload(body: &Bytes) -> Result<&[u8]> {
-    if body.len() >= 5 {
-        let flags = body[0];
-        let length = u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as usize;
-        if flags == 0 && length == body.len() - 5 {
-            return Ok(&body[5..]);
-        }
-    }
-    Ok(body)
+/// The protobuf inside a unary frame. A frame with flags this gateway does not
+/// read is decoded as it arrived; the protobuf decoder reports whether that
+/// works instead of the frame inspection failing first.
+fn available_models_payload(body: &Bytes) -> Cow<'_, [u8]> {
+    unary_payload(body)
+        .map(|(_, payload)| payload)
+        .unwrap_or(Cow::Borrowed(&body[..]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_with_unknown_flags_are_decoded_as_they_arrived() {
+        static PLAIN: [u8; 8] = [0x00, 0, 0, 0, 3, 1, 2, 3];
+        static TERMINAL: [u8; 8] = [0x02, 0, 0, 0, 3, 1, 2, 3];
+        let plain = Bytes::from_static(&PLAIN);
+        let terminal = Bytes::from_static(&TERMINAL);
+        let plain = available_models_payload(&plain);
+        let terminal = available_models_payload(&terminal);
+        assert!(matches!(plain, Cow::Borrowed([1, 2, 3])));
+        // A terminal frame is handed over untouched, header included, exactly
+        // as it arrived.
+        assert!(matches!(
+            terminal,
+            Cow::Borrowed([0x02, 0, 0, 0, 3, 1, 2, 3])
+        ));
+    }
 
     fn sample_view() -> AvailableModelsView {
         AvailableModelsView {

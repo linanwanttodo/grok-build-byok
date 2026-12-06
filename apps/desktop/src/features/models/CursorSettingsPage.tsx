@@ -52,6 +52,9 @@ export function CursorSettingsPage() {
   const [autoExpanded, setAutoExpanded] = useState(false);
   const [patchStatus, setPatchStatus] = useState<CursorPatchStatus | null>(null);
   const [patching, setPatching] = useState(false);
+  // A Cursor update replaces main.js and silently drops the patch; the Agent
+  // card must say so instead of claiming the routing is fine.
+  useEffect(() => { setPatchStatus(cursorHarness?.patch ?? null); }, [cursorHarness]);
   const activeModelTests = useRef(new Map<string, { testId: string; controller: AbortController; cancelling: boolean }>());
   const caReady = cursorHarness?.ca === "ready";
   const cursorTakenOver = cursorHarness?.settings_applied ?? false;
@@ -398,7 +401,7 @@ export function CursorSettingsPage() {
                   : t("未找到 Cursor 安装。")}</small>
             {patchStatus?.error && <small>{patchStatus.error}</small>}
           </div>
-          {patchStatus?.needs_patch && <button type="button" className={controls.primary} disabled={patching} onClick={() => void applyCursorPatch()}>
+          {patchStatus?.supported && !patchStatus?.applied && <button type="button" className={controls.primary} disabled={patching} onClick={() => void applyCursorPatch()}>
             {patching ? t("应用中…") : t("应用修复")}
           </button>}
         </div>

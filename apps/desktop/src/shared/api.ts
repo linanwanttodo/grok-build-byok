@@ -103,6 +103,10 @@ export interface CursorHarnessStatus {
   settings_applied: boolean;
   proxy_url: string | null;
   ca_install_command: string | null;
+  /** Whether the Cursor IDE or a leftover agent worker is running. */
+  cursor_processes_running: boolean;
+  /** State of the main.js routing patch; null when this build does not manage Cursor. */
+  patch: CursorPatchStatus | null;
 }
 
 export interface PortSettings {
@@ -658,6 +662,7 @@ export const api = {
   applyCursorPatch: () => request<CursorPatchStatus>("/harness/cursor/patch", { method: "POST" }),
   removeCursorPatch: () => request<CursorPatchStatus>("/harness/cursor/patch", { method: "DELETE" }),
   restartCursor: () => request<CursorHarnessStatus>("/harness/cursor/restart", { method: "POST" }),
+  killCursorProcesses: () => request<void>("/harness/cursor/kill", { method: "POST" }),
   versionKeeperStatus: () => request<VersionKeeperStatus>("/harness/cursor/version-keep"),
   setVersionKeeper: (held: boolean) => request<VersionKeeperStatus>("/harness/cursor/version-keep", { method: "PUT", body: JSON.stringify({ held }) }),
   initializeCursorCa: () => request<CursorHarnessStatus>("/harness/cursor/ca/initialize", { method: "POST" }),

@@ -16,6 +16,10 @@ use std::process::Stdio;
 
 const CURSOR_EXIT_TIMEOUT: Duration = Duration::from_secs(10);
 const CURSOR_FORCE_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Cursor's agent workers run outside the IDE process tree: when the IDE exits
+/// they are re-adopted by systemd and keep their old backend connection. Their
+/// `comm` is `MainThread`, so only argv[0] identifies them.
+const AGENT_WORKER_MARKER: &str = "anysphere.cursor-agent-worker";
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -39,6 +43,11 @@ pub async fn terminate_cursor() -> Result<()> {
 /// write from its in-memory applicationUser snapshot.
 pub async fn stop_cursor() -> Result<()> {
     terminate_cursor().await?;
+    // The IDE exits without its workers; a leftover worker keeps the previous
+    // backend connection, which makes Agent runs fail until it is gone.
+    if let Err(error) = terminate_cursor_workers().await {
+        tracing::warn!(%error, "failed to terminate Cursor agent workers");
+    }
     match wait_for_cursor_exit(CURSOR_EXIT_TIMEOUT).await {
         Ok(()) => Ok(()),
         Err(_) => {
@@ -57,6 +66,214 @@ pub async fn launch_cursor_with_backend(backend_url: &str) -> Result<()> {
 
 pub async fn cursor_running() -> Result<bool> {
     cursor_running_platform().await
+}
+
+/// Whether any Cursor process is running: the IDE or a leftover agent worker.
+pub async fn cursor_processes_running() -> Result<bool> {
+    Ok(cursor_running().await? || !cursor_worker_pids().await?.is_empty())
+}
+
+/// Whether `arg0` is the command line of a Cursor agent worker. Only argv[0] is
+/// matched: the worker shares its `comm` with unrelated processes and its full
+/// command line contains the user's project paths.
+fn is_cursor_agent_worker_arg0(arg0: &str) -> bool {
+    let executable = arg0.strip_suffix(".exe").unwrap_or(arg0);
+    executable.contains(AGENT_WORKER_MARKER) && executable.ends_with("cursor-agent")
+}
+
+#[cfg(target_os = "linux")]
+async fn cursor_worker_pids() -> Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    let mut entries = tokio::fs::read_dir("/proc").await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        // `/proc/<pid>/cmdline` is readable even where `exe` is not.
+        let Ok(cmdline) = tokio::fs::read(entry.path().join("cmdline")).await else {
+            continue;
+        };
+        let arg0 = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
+        if is_cursor_agent_worker_arg0(&String::from_utf8_lossy(arg0)) && pid_is_live(pid).await? {
+            pids.push(pid);
+        }
+    }
+    Ok(pids)
+}
+
+#[cfg(target_os = "macos")]
+async fn cursor_worker_pids() -> Result<Vec<u32>> {
+    let output = Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .await?;
+    Ok(parse_ps_worker_pids(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+/// PowerShell lists every process whose image or command line names the
+/// worker. `ExecutablePath` is argv[0] of a normally started process.
+#[cfg(target_os = "windows")]
+const WORKER_QUERY: &str = "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cursor-agent.exe' -or $_.CommandLine -like '*anysphere.cursor-agent-worker*' } | ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, $_.CommandLine }";
+
+#[cfg(target_os = "windows")]
+async fn cursor_worker_pids() -> Result<Vec<u32>> {
+    // `taskkill /T` only covers the IDE tree; a worker that outlived it has to
+    // be found through CIM and ended by its own PID.
+    let mut command = Command::new("powershell");
+    hide_console(&mut command);
+    let output = command
+        .args(["-NoProfile", "-NonInteractive", "-Command", WORKER_QUERY])
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Err(Error::Config(
+            "failed to list the Cursor agent worker processes".into(),
+        ));
+    }
+    Ok(parse_cim_workers(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Worker PIDs from `WORKER_QUERY` output: one `pid|executable|command line`
+/// per line. `ExecutablePath` is empty for processes this user cannot inspect,
+/// so the command line is the fallback.
+#[cfg(any(target_os = "windows", test))]
+fn parse_cim_workers(output: &str) -> Vec<u32> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.trim().splitn(3, '|');
+            let pid = fields.next()?.trim().parse::<u32>().ok()?;
+            let executable = fields.next().unwrap_or_default().trim();
+            let command_line = fields.next().unwrap_or_default().trim();
+            let arg0 = if executable.is_empty() {
+                windows_argv0(command_line)
+            } else {
+                executable
+            };
+            is_cursor_agent_worker_arg0(arg0).then_some(pid)
+        })
+        .collect()
+}
+
+/// argv[0] of a Windows command line. It is quoted only when it contains spaces.
+#[cfg(any(target_os = "windows", test))]
+fn windows_argv0(command_line: &str) -> &str {
+    let trimmed = command_line.trim_start();
+    match trimmed.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or_default(),
+        None => trimmed.split(' ').next().unwrap_or_default(),
+    }
+}
+
+/// Worker PIDs from `ps -axo pid=,command=` output. The command line starts
+/// with argv[0]; its arguments may contain spaces.
+#[cfg(any(target_os = "macos", test))]
+fn parse_ps_worker_pids(output: &str) -> Vec<u32> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim().split_once(char::is_whitespace)?;
+            let arg0 = command
+                .trim_start()
+                .split(char::is_whitespace)
+                .next()
+                .unwrap_or_default();
+            let pid = pid.parse::<u32>().ok()?;
+            is_cursor_agent_worker_arg0(arg0).then_some(pid)
+        })
+        .collect()
+}
+
+/// Terminates the agent workers that outlived their IDE.
+pub async fn terminate_cursor_workers() -> Result<()> {
+    let pids = cursor_worker_pids().await?;
+    if pids.is_empty() {
+        return Ok(());
+    }
+    tracing::info!(?pids, "terminating Cursor agent workers");
+    signal_pids("TERM", &pids).await?;
+    let mut live = wait_for_pids(&pids, CURSOR_EXIT_TIMEOUT).await?;
+    if live.is_empty() {
+        return Ok(());
+    }
+    tracing::warn!(
+        ?live,
+        "Cursor agent workers ignored the graceful stop; forcing termination"
+    );
+    signal_pids("KILL", &live).await?;
+    live = wait_for_pids(&live, CURSOR_FORCE_EXIT_TIMEOUT).await?;
+    if live.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "Cursor agent workers did not exit: {live:?}"
+    )))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn signal_pids(signal: &str, pids: &[u32]) -> Result<()> {
+    let status = Command::new("kill")
+        .arg(format!("-{signal}"))
+        .args(pids.iter().map(u32::to_string))
+        .status()
+        .await?;
+    // `kill` reports failure when a PID is already gone, which is the goal.
+    if status.success() || status.code() == Some(1) {
+        Ok(())
+    } else {
+        Err(Error::Config(format!(
+            "failed to send SIG{signal} to {pids:?}"
+        )))
+    }
+}
+
+/// Windows has no graceful termination for a detached process: `taskkill` ends
+/// the worker and anything it started.
+#[cfg(target_os = "windows")]
+async fn signal_pids(_signal: &str, pids: &[u32]) -> Result<()> {
+    let mut arguments: Vec<std::ffi::OsString> = vec!["/F".into(), "/T".into()];
+    for pid in pids {
+        arguments.push("/PID".into());
+        arguments.push(pid.to_string().into());
+    }
+    let mut kill = Command::new("taskkill");
+    hide_console(&mut kill);
+    let output = kill.args(&arguments).output().await?;
+    // `taskkill` reports every PID that was already gone; what matters is that
+    // none of them is left.
+    let mut live = Vec::new();
+    for pid in pids {
+        if pid_is_live(*pid).await? {
+            live.push(*pid);
+        }
+    }
+    if output.status.success() || live.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "failed to terminate the Cursor agent workers {live:?}: {}",
+        describe_process_failure(output.status.code(), &output.stdout, &output.stderr)
+    )))
+}
+
+/// Polls until none of `pids` is alive, then returns the ones still running.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+async fn wait_for_pids(pids: &[u32], timeout: Duration) -> Result<Vec<u32>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let mut live = Vec::new();
+        for pid in pids {
+            if pid_is_live(*pid).await? {
+                live.push(*pid);
+            }
+        }
+        if live.is_empty() || Instant::now() >= deadline {
+            return Ok(live);
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Returns the installed Cursor version, if it can be read without modifying
@@ -361,6 +578,37 @@ async fn pid_is_live(pid: u32) -> Result<bool> {
     Ok(state != Some("Z"))
 }
 
+#[cfg(target_os = "windows")]
+async fn pid_is_live(pid: u32) -> Result<bool> {
+    let mut list = Command::new("tasklist");
+    hide_console(&mut list);
+    let output = list
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Err(Error::Config(format!(
+            "failed to inspect the process {pid}"
+        )));
+    }
+    Ok(tasklist_reports_pid(
+        &String::from_utf8_lossy(&output.stdout),
+        pid,
+    ))
+}
+
+/// Whether `tasklist /FO CSV /NH` output lists `pid`: the second column of a
+/// row is the PID in quotes, and a missing process produces an INFO line.
+#[cfg(any(target_os = "windows", test))]
+fn tasklist_reports_pid(csv: &str, pid: u32) -> bool {
+    let expected = pid.to_string();
+    csv.lines().any(|line| {
+        line.split(',')
+            .nth(1)
+            .is_some_and(|field| field.trim_matches('"') == expected)
+    })
+}
+
 #[cfg(target_os = "macos")]
 async fn pid_is_live(pid: u32) -> Result<bool> {
     let output = Command::new("ps")
@@ -643,6 +891,74 @@ async fn launch_platform_cursor(_backend_url: &str) -> Result<()> {
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::{
+        is_cursor_agent_worker_arg0, parse_cim_workers, parse_ps_worker_pids, tasklist_reports_pid,
+    };
+
+    #[test]
+    fn cursor_agent_workers_are_matched_by_argv0_only() {
+        let worker = "/home/lin/.config/Cursor/User/globalStorage/anysphere.cursor-agent-worker/agent-cli/.local/bin/cursor-agent";
+        assert!(is_cursor_agent_worker_arg0(worker));
+        // Windows gives the same binary an `.exe` suffix.
+        assert!(is_cursor_agent_worker_arg0(
+            r"C:\Users\lin\AppData\Roaming\Cursor\User\globalStorage\anysphere.cursor-agent-worker\agent-cli\cursor-agent.exe"
+        ));
+        assert!(!is_cursor_agent_worker_arg0(&format!(
+            "{worker} --endpoint http://127.0.0.1:16605"
+        )));
+        for other in [
+            "/usr/share/cursor/cursor",
+            "/usr/bin/grok-build-byok",
+            "/usr/bin/node /home/lin/.zcode/managed-runner.mjs",
+            "/usr/bin/zsh",
+            "",
+        ] {
+            assert!(!is_cursor_agent_worker_arg0(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn ps_output_yields_only_worker_pids() {
+        let worker = "/home/lin/.config/Cursor/User/globalStorage/anysphere.cursor-agent-worker/agent-cli/.local/bin/cursor-agent";
+        let output = format!(
+            "  107998 {worker} --worker-dir /home/lin --verbose\n  21914 /usr/bin/node /tmp/managed-runner.mjs\n  107113 /usr/share/cursor/cursor\n  abc {worker}\n"
+        );
+        assert_eq!(parse_ps_worker_pids(&output), vec![107998]);
+    }
+
+    #[test]
+    fn cim_output_yields_only_worker_pids() {
+        let output = concat!(
+            r"1234|C:\Users\lin\AppData\anysphere.cursor-agent-worker\agent-cli\cursor-agent.exe|C:\Users\lin\AppData\anysphere.cursor-agent-worker\agent-cli\cursor-agent.exe --endpoint http://127.0.0.1:16605 worker start",
+            "\n",
+            // No ExecutablePath: the quoted command line supplies argv[0].
+            r#"4321||"C:\Users\Lin Wan\AppData\anysphere.cursor-agent-worker\agent-cli\cursor-agent.exe" --verbose"#,
+            "\n",
+            r"9999|C:\Users\lin\AppData\Local\Programs\cursor\Cursor.exe|C:\Users\lin\AppData\Local\Programs\cursor\Cursor.exe",
+            "\n",
+            r"7777|C:\Users\lin\AppData\anysphere.cursor-agent-worker\helper.exe|helper",
+            "\n",
+            "abc|C:\\anysphere.cursor-agent-worker\\cursor-agent.exe|x",
+            "\n",
+        );
+        assert_eq!(parse_cim_workers(output), vec![1234, 4321]);
+    }
+
+    #[test]
+    fn tasklist_csv_reports_only_the_requested_pid() {
+        let listed = "\"cursor-agent.exe\",\"1234\",\"Console\",\"1\",\"12,345 K\"\r\n";
+        assert!(tasklist_reports_pid(listed, 1234));
+        // A PID that is only a suffix of a listed one does not count.
+        assert!(!tasklist_reports_pid(listed, 234));
+        assert!(!tasklist_reports_pid(
+            "INFO: No tasks are running which match the specified criteria.\r\n",
+            1234
+        ));
+    }
+}
 
 #[cfg(test)]
 mod version_tests {

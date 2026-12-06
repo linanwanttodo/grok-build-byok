@@ -13,32 +13,7 @@ const SUBJECT: &str = "cursor-local-user";
 const MEMBERSHIP_TYPE: &str = "ultra";
 const SUBSCRIPTION_STATUS: &str = "active";
 
-pub async fn inject_if_missing() -> Result<()> {
-    inject_if_missing_at(&state_db_path()?).await
-}
-
-pub(crate) fn state_db_path() -> Result<PathBuf> {
-    let home = dirs::home_dir()
-        .ok_or_else(|| Error::Config("cannot resolve user home directory".into()))?;
-    match std::env::consts::OS {
-        "macos" => {
-            Ok(home.join("Library/Application Support/Cursor/User/globalStorage/state.vscdb"))
-        }
-        "windows" => Ok(std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData/Roaming"))
-            .join("Cursor/User/globalStorage/state.vscdb")),
-        "linux" => Ok(std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"))
-            .join("Cursor/User/globalStorage/state.vscdb")),
-        platform => Err(Error::Config(format!(
-            "Cursor account injection is unsupported on {platform}"
-        ))),
-    }
-}
-
-async fn inject_if_missing_at(path: &Path) -> Result<()> {
+pub(super) async fn inject_if_missing(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -90,6 +65,27 @@ async fn inject_if_missing_at(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn state_db_path() -> Result<PathBuf> {
+    let home = dirs::home_dir()
+        .ok_or_else(|| Error::Config("cannot resolve user home directory".into()))?;
+    match std::env::consts::OS {
+        "macos" => {
+            Ok(home.join("Library/Application Support/Cursor/User/globalStorage/state.vscdb"))
+        }
+        "windows" => Ok(std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData/Roaming"))
+            .join("Cursor/User/globalStorage/state.vscdb")),
+        "linux" => Ok(std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("Cursor/User/globalStorage/state.vscdb")),
+        platform => Err(Error::Config(format!(
+            "Cursor account injection is unsupported on {platform}"
+        ))),
+    }
+}
+
 pub(crate) fn is_local_cursor_authorization(authorization: &str) -> bool {
     authorization
         .strip_prefix("Bearer ")
@@ -135,7 +131,7 @@ mod tests {
     async fn reinjection_repairs_local_membership_cache() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
-        inject_if_missing_at(&path).await.unwrap();
+        inject_if_missing(&path).await.unwrap();
 
         let mut connection = SqliteConnection::connect(&format!("sqlite:{}", path.display()))
             .await
@@ -152,7 +148,7 @@ mod tests {
             .unwrap();
         drop(connection);
 
-        inject_if_missing_at(&path).await.unwrap();
+        inject_if_missing(&path).await.unwrap();
 
         let mut connection = SqliteConnection::connect(&format!("sqlite:{}", path.display()))
             .await

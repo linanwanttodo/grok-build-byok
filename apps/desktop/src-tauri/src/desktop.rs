@@ -339,6 +339,11 @@ pub fn run() -> ExitCode {
         }
     };
 
+    // A logout, a system shutdown or `kill` terminates the process with a
+    // signal instead of a window close. Without this bridge that path skips the
+    // exit cleanup and leaves Cursor pointed at a proxy port that is gone.
+    handle_termination_signals(app.handle().clone());
+
     app.run(|app, event| match event {
         // 关闭窗口只隐藏,进程和本地 BYOK 服务必须留在托盘后台。
         // 销毁最后一个 webview 会让 Linux/Windows 触发退出请求,连带停掉
@@ -393,4 +398,30 @@ pub fn run() -> ExitCode {
     });
 
     ExitCode::SUCCESS
+}
+
+/// Routes SIGTERM and SIGINT into the normal exit path, which stops the local
+/// Cursor takeover and clears the proxy settings before the process ends.
+fn handle_termination_signals(app: AppHandle) {
+    #[cfg(unix)]
+    tauri::async_runtime::spawn(async move {
+        use tokio::signal::unix::{signal, SignalKind};
+        let (Ok(mut terminate), Ok(mut interrupt)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) else {
+            return;
+        };
+        let received = tokio::select! {
+            _ = terminate.recv() => "SIGTERM",
+            _ = interrupt.recv() => "SIGINT",
+        };
+        tracing::info!(
+            signal = received,
+            "termination signal received; stopping the local Cursor takeover"
+        );
+        app.exit(0);
+    });
+    #[cfg(not(unix))]
+    let _ = app;
 }

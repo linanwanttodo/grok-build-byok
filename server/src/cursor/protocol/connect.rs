@@ -1,4 +1,6 @@
 //! Encodes and decodes Connect protocol frames.
+use std::borrow::Cow;
+
 use bytes::{BufMut, Bytes, BytesMut};
 use prost::Message;
 use serde::Serialize;
@@ -111,6 +113,37 @@ pub fn decode_unary<M: Message + Default>(body: &[u8]) -> Result<M> {
         }
     }
     Ok(M::decode(body)?)
+}
+
+/// Splits the payload of a unary response out of its Connect frame. A body
+/// without a frame is returned whole.
+pub fn unary_payload(body: &Bytes) -> Result<(bool, Cow<'_, [u8]>)> {
+    if body.len() < 5 {
+        return Ok((false, Cow::Borrowed(body)));
+    }
+    let flags = body[0];
+    let length = u32::from_be_bytes([body[1], body[2], body[3], body[4]]) as usize;
+    if length != body.len() - 5 {
+        return Ok((false, Cow::Borrowed(body)));
+    }
+    match flags {
+        0 => Ok((true, Cow::Borrowed(&body[5..]))),
+        COMPRESSION_FLAG => Ok((
+            true,
+            Cow::Owned(decompress_payload(flags, body.slice(5..))?.to_vec()),
+        )),
+        _ => Err(Error::Protocol(format!(
+            "cannot read a compressed or terminal unary frame: flags={flags:#x}"
+        ))),
+    }
+}
+
+/// Encodes a unary message, framed when the peer framed its request.
+pub fn encode_unary<M: Message>(message: &M, framed: bool) -> Result<Bytes> {
+    if framed {
+        return encode_message(message);
+    }
+    Ok(Bytes::from(message.encode_to_vec()))
 }
 
 /// Incrementally decodes Connect stream frames across arbitrary read boundaries.

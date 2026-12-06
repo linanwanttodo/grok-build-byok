@@ -120,8 +120,9 @@ async fn bidi_append_gzip_body_is_decompressed_before_protobuf_decode() {
     encoder.write_all(&wire).unwrap();
     let compressed = encoder.finish().unwrap();
 
-    let response = cursor::router(registry, clients)
+    let response = cursor::routers(registry, clients)
         .unwrap()
+        .main
         .oneshot(
             Request::post("/aiserver.v1.BidiService/BidiAppend")
                 .header(header::CONTENT_TYPE, "application/proto")

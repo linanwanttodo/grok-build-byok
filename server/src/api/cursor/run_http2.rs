@@ -1,8 +1,9 @@
 //! Serves the HTTP/2 agent connection Cursor opens itself.
 //!
-//! `AgentService/Run` for a configured model is handled here. Every other
-//! call on that connection, including speech-to-text and Cursor's own models,
-//! is relayed to `agentn.api5.cursor.sh`. The relay carries no HTTP trailers,
+//! `AgentService/Run` and `InferenceService/RunInference` for a configured
+//! model are handled here, exactly as on the local port. Every other call on
+//! that connection, including speech-to-text and Cursor's own models, is
+//! relayed to `agentn.api5.cursor.sh`. The relay carries no HTTP trailers,
 //! which holds for Connect (status travels in the end-stream frame) but not gRPC.
 use std::{collections::HashMap, io::Read, sync::Arc};
 
@@ -62,8 +63,16 @@ fn agent_proxy(state: &AgentState) -> CursorProxy {
     CursorProxy::agent(state.clients.clone())
 }
 
-pub fn router(registry: TransportRegistry, clients: NetworkClients) -> Router {
-    let state = agent_state(registry.clone(), clients.clone());
+/// Builds the routes of the HTTP/2 agent listener. `inference` is the service
+/// the local port uses too, so `RunInference` resolves a BYOK model here as
+/// well; relaying it would send the model id to Cursor and fail as unknown.
+pub(super) fn router(
+    registry: TransportRegistry,
+    clients: NetworkClients,
+    inference: crate::cursor::inference::InferenceService,
+    proxy: CursorProxy,
+) -> Router {
+    let state = agent_state(registry, clients);
     let tab = tab::TAB_PATHS
         .into_iter()
         .fold(Router::new(), |router, path| {
@@ -71,8 +80,14 @@ pub fn router(registry: TransportRegistry, clients: NetworkClients) -> Router {
         });
     Router::new()
         .route("/agent.v1.AgentService/Run", post(run))
+        .route(
+            "/aiserver.v1.InferenceService/RunInference",
+            post(handlers::run_inference_bidi),
+        )
         .merge(tab)
         .fallback(relay)
+        .layer(Extension(inference))
+        .layer(Extension(proxy))
         .layer(DefaultBodyLimit::disable())
         .with_state(state)
 }

@@ -1,8 +1,8 @@
 //! Implements local application control endpoints.
-use axum::{extract::State, Json};
+use axum::{extract::State, http::StatusCode, Json};
 
 use crate::{
-    local_app::{CursorHarnessStatus, SetEnabled},
+    local_app::{cursor_patch::CursorPatchStatus, CursorHarnessStatus, SetEnabled},
     Result,
 };
 
@@ -32,6 +32,12 @@ pub async fn sync_model_cache(State(service): State<ControlService>) -> Result<J
     Ok(Json(()))
 }
 
+/// Kills the Cursor IDE and the agent workers it left behind.
+pub async fn kill_cursor(State(service): State<ControlService>) -> Result<StatusCode> {
+    service.cursor_harness().kill_cursor_processes().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn restart_cursor(
     State(service): State<ControlService>,
 ) -> Result<Json<CursorHarnessStatus>> {
@@ -39,14 +45,21 @@ pub async fn restart_cursor(
     Ok(Json(service.cursor_harness().status().await?))
 }
 
-pub async fn cursor_patch_status() -> Json<crate::local_app::cursor_patch::CursorPatchStatus> {
-    Json(crate::local_app::cursor_patch::status())
+pub async fn cursor_patch_status(
+    State(service): State<ControlService>,
+) -> Result<Json<CursorPatchStatus>> {
+    let cursor = service.cursor_harness().cursor_install();
+    let status = tokio::task::spawn_blocking(move || cursor.status())
+        .await
+        .map_err(|error| crate::Error::Config(format!("cursor patch task failed: {error}")))?;
+    Ok(Json(status))
 }
 
 pub async fn apply_cursor_patch(
     State(service): State<ControlService>,
-) -> Result<Json<crate::local_app::cursor_patch::CursorPatchStatus>> {
-    let status = tokio::task::spawn_blocking(crate::local_app::cursor_patch::apply_elevated)
+) -> Result<Json<CursorPatchStatus>> {
+    let cursor = service.cursor_harness().cursor_install();
+    let status = tokio::task::spawn_blocking(move || cursor.apply_elevated())
         .await
         .map_err(|error| crate::Error::Config(format!("cursor patch task failed: {error}")))??;
     // argv.json 持久携带 test-backend-url：双击图标启动（无 CLI 参数）时
@@ -55,17 +68,24 @@ pub async fn apply_cursor_patch(
         "http://127.0.0.1:{}",
         service.store().port_settings().await?.service_port
     );
-    crate::local_app::cursor_patch::write_argv_entry(&service_url)?;
+    service
+        .cursor_harness()
+        .cursor_install()
+        .write_argv_entry(&service_url)?;
     Ok(Json(status))
 }
 
 pub async fn remove_cursor_patch(
-    State(_service): State<ControlService>,
-) -> Result<Json<crate::local_app::cursor_patch::CursorPatchStatus>> {
-    let status = tokio::task::spawn_blocking(crate::local_app::cursor_patch::unpatch_elevated)
+    State(service): State<ControlService>,
+) -> Result<Json<CursorPatchStatus>> {
+    let cursor = service.cursor_harness().cursor_install();
+    let status = tokio::task::spawn_blocking(move || cursor.unpatch_elevated())
         .await
         .map_err(|error| crate::Error::Config(format!("cursor patch task failed: {error}")))??;
-    crate::local_app::cursor_patch::remove_argv_entry()?;
+    service
+        .cursor_harness()
+        .cursor_install()
+        .remove_argv_entry()?;
     Ok(Json(status))
 }
 

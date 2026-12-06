@@ -6,7 +6,7 @@
 //! - 请求/响应按 id 配对，通知（session/update 等）广播给所有手机会话；
 //! - 不做持久化：子进程退出即如实报告会话中断。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 
@@ -24,6 +24,12 @@ mod detect;
 
 static AGENT: OnceLock<mpsc::Sender<AgentCommand>> = OnceLock::new();
 static EVENTS: OnceLock<broadcast::Sender<String>> = OnceLock::new();
+/// 等待手机端答复的 Agent 请求 id（session/request_permission 等）。
+static AGENT_REQUESTS: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
+
+fn agent_requests() -> &'static Mutex<HashSet<i64>> {
+    AGENT_REQUESTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 enum AgentCommand {
     Start {
@@ -126,6 +132,20 @@ pub async fn stop() -> Result<()> {
     reply_rx
         .await
         .map_err(|_| Error::Config("ACP 宿主响应丢失".into()))
+}
+
+/// 把手机端的权限审批结果回给 Agent。id 必须是此前转发的待审批请求。
+pub async fn resolve_agent_request(id: i64, result: Value) -> bool {
+    let pending = agent_requests().lock().await.remove(&id);
+    if !pending {
+        return false;
+    }
+    agent_channel()
+        .send(AgentCommand::Reply {
+            message: json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        })
+        .await
+        .is_ok()
 }
 
 type PendingMap = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value>>>>>;
@@ -313,8 +333,30 @@ fn spawn_reader(
             }
             // 带 id 又带 method 的是 Agent 发来的请求（权限、fs、terminal 等），
             // 不能当成我们请求的响应，否则可能顶掉同号 pending 并提前结束一轮。
+            // 权限请求转发给手机端审批，其余暂不支持。
             if message.get("method").is_some() {
                 let id = message.get("id").cloned().unwrap_or(Value::Null);
+                let method = message
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if method == "session/request_permission" {
+                    if let Some(request_id) = id.as_i64() {
+                        agent_requests().lock().await.insert(request_id);
+                        let _ = events.send(
+                            serde_json::to_string(&json!({
+                                "type": "acp_agent_request",
+                                "data": {
+                                    "id": request_id,
+                                    "method": method,
+                                    "params": message.get("params").cloned().unwrap_or(Value::Null),
+                                },
+                            }))
+                            .unwrap_or_default(),
+                        );
+                        continue;
+                    }
+                }
                 let _ = agent_channel()
                     .send(AgentCommand::Reply {
                         message: json!({
