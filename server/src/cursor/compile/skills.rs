@@ -103,7 +103,10 @@ fn entry_at(path: &str, description: &str, aliases: &HashMap<&str, usize>) -> St
     let Some((root, tail)) = split_root(path) else {
         return format!("<agent_skill fullPath=\"{}\" />", xml(path));
     };
-    let aliased = format!("${}{}", aliases[root], tail);
+    let Some(alias) = aliases.get(root) else {
+        return format!("<agent_skill fullPath=\"{}\" />", xml(path));
+    };
+    let aliased = format!("${alias}{tail}");
     if is_builtin(root) && !description.trim().is_empty() {
         format!(
             "<agent_skill fullPath=\"{}\">{}</agent_skill>",
@@ -345,6 +348,15 @@ mod tests {
         assert_eq!(
             entry_at(&user.full_path, &user.description, &aliases),
             "<agent_skill fullPath=\"$1/tdd/SKILL.md\" />"
+        );
+    }
+
+    #[test]
+    fn missing_alias_falls_back_to_the_full_path() {
+        let aliases = HashMap::new();
+        assert_eq!(
+            entry_at("/repo/.cursor/skills/tdd/SKILL.md", "tdd skill", &aliases),
+            "<agent_skill fullPath=\"/repo/.cursor/skills/tdd/SKILL.md\" />"
         );
     }
 }
