@@ -563,6 +563,12 @@ mod tests {
         "function keep(e,t,n){const kept=known.filter(name=>e[name]!==void 0);",
         "if(kept.length===0||frozen())return e;const i={...e};return i}"
     );
+    /// Cursor 3.33 releases the filter itself; only the window edit is missing.
+    const FILTER_RELEASED_SOURCE: &str = concat!(
+        "function uae(e,t,n){const r=dae.filter(s=>e[s]!==void 0);",
+        "if(r.length===0||t()||true)return e;",
+        "const i={...e};for(const s of r)Reflect.deleteProperty(i,s),n(s);return i}"
+    );
     /// Has the shape of the filter but checks the length of another list.
     const LOOKALIKE: &str =
         "const kept=known.filter(name=>e[name]!==void 0);if(other.length===0||frozen())return e;";
@@ -613,6 +619,23 @@ mod tests {
         let patched = fixture.source();
         assert!(patched.contains(&format!("createInstance(aI,{{{INJECTED_KEY}state:g,")));
         assert!(patched.contains("if(kept.length===0||frozen()||true)return e;"));
+        assert_eq!(patched.matches(INJECTED_KEY).count(), 1);
+    }
+
+    #[test]
+    fn applies_to_a_build_that_already_releases_the_filter() {
+        let fixture = install(&format!("{WINDOW_SOURCE}{FILTER_RELEASED_SOURCE}"));
+        let before = fixture.cursor.status();
+        assert!(
+            !before.applied && before.needs_patch && before.error.is_none(),
+            "{before:?}"
+        );
+
+        let after = fixture.cursor.apply().unwrap();
+        assert!(after.applied && !after.needs_patch, "{after:?}");
+        let patched = fixture.source();
+        assert!(patched.contains(&format!("createInstance(aI,{{{INJECTED_KEY}state:g,")));
+        assert!(patched.contains("if(r.length===0||t()||true)return e;"));
         assert_eq!(patched.matches(INJECTED_KEY).count(), 1);
     }
 
