@@ -722,12 +722,14 @@ mod tests {
 
         // The cached answer survives the bundle becoming unreadable.
         let main_js = fixture.home.path().join("resources/app/out/main.js");
-        let mut permissions = fs::metadata(&main_js).unwrap().permissions();
+        let permissions = fs::metadata(&main_js).unwrap().permissions();
         #[cfg(unix)]
-        {
+        let permissions = {
             use std::os::unix::fs::PermissionsExt;
+            let mut permissions = permissions;
             permissions.set_mode(0o000);
-        }
+            permissions
+        };
         fs::set_permissions(&main_js, permissions.clone()).unwrap();
         assert!(fixture.cursor.status().applied);
 
@@ -735,8 +737,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let mut permissions = permissions;
             permissions.set_mode(0o644);
+            fs::set_permissions(&main_js, permissions).unwrap();
         }
+        #[cfg(not(unix))]
         fs::set_permissions(&main_js, permissions).unwrap();
         fs::write(&main_js, &original).unwrap();
         let status = fixture.cursor.status();

@@ -15,7 +15,6 @@ import { useUpdateStore } from "../shared/store/updateStore";
 import styles from "./AppLayout.module.scss";
 import { PageActionsTarget } from "./PageActions";
 import { Switch } from "../shared/ui/Switch";
-import { ConfirmDialog } from "../shared/ui/ConfirmDialog";
 
 type MenuItem =
   | { kind: "page"; path: string; label: string; icon: IconifyIcon | string }
@@ -29,7 +28,6 @@ export function AppLayout() {
   const location = useLocation();
   const [leftActionTarget, setLeftActionTarget] = useState<HTMLDivElement | null>(null);
   const [rightActionTarget, setRightActionTarget] = useState<HTMLDivElement | null>(null);
-  const [confirmKill, setConfirmKill] = useState(false);
   // The takeover is on, but Cursor is not patched: every Agent run bypasses
   // the local service. A Cursor update replaces main.js and drops the patch.
   const routingBroken = Boolean(cursorHarness?.settings_applied && cursorHarness.patch && !cursorHarness.patch.applied);
@@ -81,7 +79,7 @@ export function AppLayout() {
           </div>}
         </VirtualList>
         <div className={styles.menuFooter}>
-          <span className={styles.menuFooterLabel} title={t("关闭会结束 Cursor 及其残留的 Agent 进程")}>grok-build</span>
+          <span className={styles.menuFooterLabel} title={t("关闭会结束 Cursor 及其残留的 Agent 进程")}>agent-control</span>
           <Switch
             checked={cursorHarness?.cursor_processes_running ?? false}
             disabled={busy || cursorBusy}
@@ -89,7 +87,7 @@ export function AppLayout() {
             tone="success"
             onChange={(running) => {
               if (running) void appStore.restartCursor();
-              else setConfirmKill(true);
+              else void appStore.killCursorProcesses();
             }}
           />
         </div>
@@ -116,18 +114,5 @@ export function AppLayout() {
         />
       </PageActionsTarget.Provider>
     </main>
-    <ConfirmDialog
-      open={confirmKill}
-      title={t("结束所有 Cursor 进程？")}
-      cancelLabel={t("取消")}
-      confirmLabel={t("结束进程")}
-      onCancel={() => setConfirmKill(false)}
-      onConfirm={() => {
-        setConfirmKill(false);
-        void appStore.killCursorProcesses();
-      }}
-    >
-      <p>{t("会结束 Cursor 以及它留下的所有 Agent 进程，正在进行的对话会中断。")}</p>
-    </ConfirmDialog>
   </PageLayout>;
 }

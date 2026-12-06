@@ -34,16 +34,6 @@ jobs:
             exit 1
           fi
 
-      - name: Verify updater signing key
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        shell: bash
-        run: |
-          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]]; then
-            echo "TAURI_SIGNING_PRIVATE_KEY is not configured" >&2
-            exit 1
-          fi
-
       - name: Read and verify app version
         id: version
         shell: bash
@@ -142,7 +132,7 @@ jobs:
         with:
           projectPath: apps/desktop
           tagName: v__VERSION__
-          releaseName: Agent Control v__VERSION__
+          releaseName: agent-control v__VERSION__
           releaseBody: ${{ contains(needs.prepare.outputs.version, '-') && 'Beta release. Download the installer for your platform from the assets below.' || 'Download the installer for your platform from the assets below.' }}
           releaseDraft: true
           prerelease: false
@@ -224,7 +214,7 @@ jobs:
             --repository "${GITHUB_REPOSITORY}" \
             --assets-dir legacy-update \
             --output legacy-update/update.json \
-            --notes "Agent Control v${VERSION}"
+            --notes "agent-control v${VERSION}"
 
       - name: Generate signed Windows portable update manifest
         env:

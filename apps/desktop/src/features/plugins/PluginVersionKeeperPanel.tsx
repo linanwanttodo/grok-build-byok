@@ -28,7 +28,7 @@ export function PluginVersionKeeperPanel() {
 
   return <div className={styles.content}>
     <div className={styles.row}>
-      <span>{t("当前 Agent Control 版本")}</span>
+      <span>{t("当前 agent-control 版本")}</span>
       <strong>{status?.version ?? t("未找到")}</strong>
     </div>
     <p className={styles.explanation}>

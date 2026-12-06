@@ -144,7 +144,7 @@ export function AppLifecycleSettingsCard() {
     <div className={styles.row}>
       <div>
         <strong>{t("开机启动")}</strong>
-        <small>{t("登录系统后自动启动 Agent Control。")}</small>
+        <small>{t("登录系统后自动启动 agent-control。")}</small>
       </div>
       <Switch
         checked={autostart}

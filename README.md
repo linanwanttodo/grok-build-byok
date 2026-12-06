@@ -1,7 +1,7 @@
 <div align="center">
 
-# grok-build-byok
-grok-build-byok is a local implementation of Cursor's backend.
+# agent-control
+agent-control is a local implementation of Cursor's backend.
 <br>
 <br>
 
@@ -16,20 +16,20 @@ grok-build-byok is a local implementation of Cursor's backend.
 
 </div>
 
-![Connect grok-build-byok to a wide range of model APIs](./images/en-brand-1.png)
+![Connect agent-control to a wide range of model APIs](./images/en-brand-1.png)
 
-![grok-build-byok dashboard](./images/en-home-1.png)
+![agent-control dashboard](./images/en-home-1.png)
 
 ## About
 
-grok-build-byok is an open-source local model gateway for Cursor. It runs a service on your machine that connects Cursor to the model APIs you configure, routes model requests through your own providers, and preserves Cursor Agent capabilities such as tool calling, Skills, and MCP.
+agent-control is an open-source local model gateway for Cursor. It runs a service on your machine that connects Cursor to the model APIs you configure, routes model requests through your own providers, and preserves Cursor Agent capabilities such as tool calling, Skills, and MCP.
 
-grok-build-byok is a fork of [leookun/cursor-byok](https://github.com/leookun/cursor-byok), independently maintained.
+agent-control is a fork of [leookun/cursor-byok](https://github.com/leookun/cursor-byok), independently maintained.
 
 You can connect OpenAI- and Anthropic-compatible services, customize endpoints, model IDs, API keys, and request parameters, and use model channels beyond the options built into the platform.
 
 > [!IMPORTANT]
-> grok-build-byok is free and open source, but the model APIs you connect may charge for usage. This is an independent project and is not affiliated with or endorsed by Cursor or its developers.
+> agent-control is free and open source, but the model APIs you connect may charge for usage. This is an independent project and is not affiliated with or endorsed by Cursor or its developers.
 
 ## Features
 
@@ -44,7 +44,7 @@ You can connect OpenAI- and Anthropic-compatible services, customize endpoints, 
 ## Quick Start
 
 1. Download the latest build for your platform from [GitHub Releases](https://github.com/linanwanttodo/grok-build-byok/releases/latest).
-2. Launch grok-build-byok, open **Model Settings**, and enter the endpoint, API key, and model ID.
+2. Launch agent-control, open **Model Settings**, and enter the endpoint, API key, and model ID.
 3. Test the model configuration. Once it passes, return to the dashboard and start the service.
 4. After upgrading Cursor or configuring a model for the first time, quit Cursor completely and restart it, then start a new conversation and select the configured model.
 
@@ -52,7 +52,7 @@ For complete installation steps, system configuration, and Frequently Asked Ques
 
 ## Remote SSH
 
-Use **Cursor 3.21.16 or newer**. Keep grok-build-byok running on your local machine, with local CA (certificate authority), proxy integration, and model configuration completed. Open **Cursor → Remote SSH guide** in grok-build-byok for the same instructions and a copyable setting.
+Use **Cursor 3.21.16 or newer**. Keep agent-control running on your local machine, with local CA (certificate authority), proxy integration, and model configuration completed. Open **Cursor → Remote SSH guide** in agent-control for the same instructions and a copyable setting.
 
 1. Connect to your SSH host in Cursor.
 2. In Cursor Settings, select **Remote [SSH: host]** and open that host's remote settings JSON. Set this once per SSH host, not only in local User or workspace settings. Merge this property without replacing your other settings:
@@ -69,7 +69,7 @@ Use **Cursor 3.21.16 or newer**. Keep grok-build-byok running on your local mach
 ```text
 SSH workspace / remote Agent
     → Cursor's native inference route → local Cursor client
-    → local grok-build-byok → configured model provider
+    → local agent-control → configured model provider
 Tool execution remains in the SSH workspace.
 ```
 
@@ -90,7 +90,7 @@ For DeepSeek tool conversations, select **Chat Completions API** when a gateway'
 
 Changing the protocol changes the configured model ID exposed to Cursor. Select the saved model again in the conversation, then verify an Agent task that reads a file and uses its result; a connectivity test alone does not verify tool-result continuation.
 
-![grok-build-byok model settings](./images/en-model-1.png)
+![agent-control model settings](./images/en-model-1.png)
 
 ## How It Works
 
@@ -99,20 +99,20 @@ Cursor client
     │
     │ Agent requests and tool results
     ▼
-grok-build-byok local service
+agent-control local service
     │
     │ OpenAI- / Anthropic-compatible requests
     ▼
 Your model API
 ```
 
-grok-build-byok handles protocol adaptation, model request forwarding, tool-call coordination, and conversation state on your machine. API keys and application settings are stored locally; requests are still sent to the model provider you configure.
+agent-control handles protocol adaptation, model request forwarding, tool-call coordination, and conversation state on your machine. API keys and application settings are stored locally; requests are still sent to the model provider you configure.
 
 ## Why This Project
 
 Many Agent products bundle their tool capabilities with a fixed set of models, subscriptions, and billing options, leaving users limited to the channels offered by the platform.
 
-grok-build-byok is built to return model choice to the user. Developers can make full use of the APIs and credits they already have, choose the models and providers that fit their needs, and self-host related services when required.
+agent-control is built to return model choice to the user. Developers can make full use of the APIs and credits they already have, choose the models and providers that fit their needs, and self-host related services when required.
 
 ## Roadmap
 

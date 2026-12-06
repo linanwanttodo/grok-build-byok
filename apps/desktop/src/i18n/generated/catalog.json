@@ -515,7 +515,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 45,
+          "line": 43,
           "column": 50
         }
       ]
@@ -638,6 +638,18 @@
           "file": "features/models/CursorModelTestResult.tsx",
           "line": 21,
           "column": 95
+        }
+      ]
+    },
+    "11e8e5ac971ae526": {
+      "source": "登录系统后自动启动 agent-control。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/AppLifecycleSettingsCard.tsx",
+          "line": 147,
+          "column": 17
         }
       ]
     },
@@ -836,7 +848,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 72,
+          "line": 70,
           "column": 21
         }
       ]
@@ -1591,11 +1603,6 @@
           "file": "shared/ui/Modal.tsx",
           "line": 42,
           "column": 200
-        },
-        {
-          "file": "shell/AppLayout.tsx",
-          "line": 122,
-          "column": 20
         }
       ]
     },
@@ -1610,6 +1617,18 @@
           "file": "features/home/metrics/HomeMetrics.tsx",
           "line": 81,
           "column": 5
+        }
+      ]
+    },
+    "2d9cf2a28c662621": {
+      "source": "下载并运行 agent-control 可执行文件，桌面窗口会同时启动本地服务。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/tutorial/TutorialPage.tsx",
+          "line": 13,
+          "column": 9
         }
       ]
     },
@@ -1820,18 +1839,6 @@
           "file": "shared/utils/modelPresets.ts",
           "line": 110,
           "column": 14
-        }
-      ]
-    },
-    "35db373cccdb363e": {
-      "source": "登录系统后自动启动 Agent Control。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/settings/AppLifecycleSettingsCard.tsx",
-          "line": 147,
-          "column": 17
         }
       ]
     },
@@ -2310,18 +2317,6 @@
         }
       ]
     },
-    "421bc6807c5b6d13": {
-      "source": "需要 Agent 3.21.16 或更高版本。保持本机 Agent Control 运行，并先完成本地 CA 和模型配置。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/models/RemoteSshHelp.tsx",
-          "line": 24,
-          "column": 11
-        }
-      ]
-    },
     "42655ed8e4108ae2": {
       "source": "输入（非缓存）",
       "kind": "text",
@@ -2380,7 +2375,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 73,
+          "line": 71,
           "column": 21
         }
       ]
@@ -2461,6 +2456,18 @@
           "file": "features/models/CursorSettingsPage.tsx",
           "line": 221,
           "column": 27
+        }
+      ]
+    },
+    "462c7e757417cc22": {
+      "source": "回到 agent-control，CA 状态应显示为 Ready，然后开启本地接管。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/tutorial/TutorialPage.tsx",
+          "line": 22,
+          "column": 9
         }
       ]
     },
@@ -2998,7 +3005,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 40,
+          "line": 38,
           "column": 46
         }
       ]
@@ -3123,18 +3130,6 @@
           "file": "features/models/RemoteSshHelp.tsx",
           "line": 31,
           "column": 14
-        }
-      ]
-    },
-    "5a23c2e918cb299a": {
-      "source": "该设置让远程推理经 Agent 客户端回到本机 Agent Control，无需 SSH 隧道，也无需在远程主机安装本地 CA。工具仍在 SSH 工作区执行。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/models/RemoteSshHelp.tsx",
-          "line": 43,
-          "column": 11
         }
       ]
     },
@@ -3399,18 +3394,6 @@
           "file": "features/aliases/AliasesPage.tsx",
           "line": 213,
           "column": 73
-        }
-      ]
-    },
-    "619fce257e209b3a": {
-      "source": "会结束 Cursor 以及它留下的所有 Agent 进程，正在进行的对话会中断。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "shell/AppLayout.tsx",
-          "line": 130,
-          "column": 11
         }
       ]
     },
@@ -3766,7 +3749,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 46,
+          "line": 44,
           "column": 47
         }
       ]
@@ -3885,7 +3868,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 77,
+          "line": 75,
           "column": 67
         }
       ]
@@ -3899,6 +3882,18 @@
           "file": "features/settings/AppLifecycleSettingsCard.tsx",
           "line": 127,
           "column": 78
+        }
+      ]
+    },
+    "6ea39f27668f24f1": {
+      "source": "查看并保持当前 agent-control 版本",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginManagementPage.tsx",
+          "line": 224,
+          "column": 9
         }
       ]
     },
@@ -4089,6 +4084,18 @@
           "file": "features/settings/AutoReviewSettingsCard.tsx",
           "line": 184,
           "column": 22
+        }
+      ]
+    },
+    "75c2ff856e3f1db8": {
+      "source": "需要 Agent 3.21.16 或更高版本。保持本机 agent-control 运行，并先完成本地 CA 和模型配置。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/RemoteSshHelp.tsx",
+          "line": 24,
+          "column": 11
         }
       ]
     },
@@ -4536,7 +4543,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 77,
+          "line": 75,
           "column": 54
         }
       ]
@@ -4601,6 +4608,18 @@
           "file": "features/calls/CallTable.tsx",
           "line": 70,
           "column": 44
+        }
+      ]
+    },
+    "8752faf5779f2b4e": {
+      "source": "当前 agent-control 版本",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/plugins/PluginVersionKeeperPanel.tsx",
+          "line": 31,
+          "column": 14
         }
       ]
     },
@@ -4722,7 +4741,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 39,
+          "line": 37,
           "column": 29
         }
       ]
@@ -4734,7 +4753,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 88,
+          "line": 86,
           "column": 20
         }
       ]
@@ -4873,7 +4892,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 37,
+          "line": 35,
           "column": 39
         }
       ]
@@ -4971,7 +4990,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 76,
+          "line": 74,
           "column": 21
         }
       ]
@@ -5645,6 +5664,18 @@
         }
       ]
     },
+    "a6ffc339bfbf1663": {
+      "source": "该设置让远程推理经 Agent 客户端回到本机 agent-control，无需 SSH 隧道，也无需在远程主机安装本地 CA。工具仍在 SSH 工作区执行。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/models/RemoteSshHelp.tsx",
+          "line": 43,
+          "column": 11
+        }
+      ]
+    },
     "a748cc074f78de00": {
       "source": "查看详情",
       "kind": "text",
@@ -5765,18 +5796,6 @@
           "file": "features/models/CursorModelEditor.tsx",
           "line": 169,
           "column": 25
-        }
-      ]
-    },
-    "aa230ab7c6ac037f": {
-      "source": "当前 Agent Control 版本",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/plugins/PluginVersionKeeperPanel.tsx",
-          "line": 31,
-          "column": 14
         }
       ]
     },
@@ -5989,12 +6008,12 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 102,
+          "line": 100,
           "column": 104
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 102,
+          "line": 100,
           "column": 165
         }
       ]
@@ -6637,18 +6656,6 @@
         }
       ]
     },
-    "c3d1c9800c561445": {
-      "source": "结束所有 Cursor 进程？",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "shell/AppLayout.tsx",
-          "line": 121,
-          "column": 14
-        }
-      ]
-    },
     "c54863655e879b36": {
       "source": "当前系统不支持插件运行时",
       "kind": "text",
@@ -6766,18 +6773,6 @@
           "file": "features/tutorial/TutorialPage.tsx",
           "line": 62,
           "column": 9
-        }
-      ]
-    },
-    "c83695c236312546": {
-      "source": "结束进程",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "shell/AppLayout.tsx",
-          "line": 123,
-          "column": 21
         }
       ]
     },
@@ -7087,7 +7082,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 84,
+          "line": 82,
           "column": 59
         }
       ]
@@ -7125,18 +7120,6 @@
           "file": "features/models/CursorModelEditor.tsx",
           "line": 179,
           "column": 50
-        }
-      ]
-    },
-    "d168dfddd998975e": {
-      "source": "回到 Agent Control，CA 状态应显示为 Ready，然后开启本地接管。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/tutorial/TutorialPage.tsx",
-          "line": 22,
-          "column": 9
         }
       ]
     },
@@ -7445,7 +7428,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 51,
+          "line": 49,
           "column": 54
         }
       ]
@@ -7590,18 +7573,6 @@
         }
       ]
     },
-    "dd1e6738866f0bd0": {
-      "source": "下载并运行 Agent Control 可执行文件，桌面窗口会同时启动本地服务。",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/tutorial/TutorialPage.tsx",
-          "line": 13,
-          "column": 9
-        }
-      ]
-    },
     "dd7f752cbd2aa41e": {
       "source": "更新已暂停：不会自动检查更新，也无法手动检查。",
       "kind": "text",
@@ -7708,7 +7679,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 42,
+          "line": 40,
           "column": 29
         }
       ]
@@ -7909,7 +7880,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 38,
+          "line": 36,
           "column": 44
         }
       ]
@@ -8339,20 +8310,6 @@
         }
       ]
     },
-    "f4a246650250d3e3": {
-      "source": "Agent Control 助手 v{version}",
-      "kind": "template",
-      "placeholders": [
-        "version"
-      ],
-      "refs": [
-        {
-          "file": "shell/AppHeader.tsx",
-          "line": 34,
-          "column": 18
-        }
-      ]
-    },
     "f4a7a25ae769b425": {
       "source": "运行失败和被忽略的错误会自动记录在这里。",
       "kind": "text",
@@ -8474,7 +8431,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 44,
+          "line": 42,
           "column": 46
         }
       ]
@@ -8598,18 +8555,6 @@
           "file": "shared/ui/ModelSelect.tsx",
           "line": 168,
           "column": 21
-        }
-      ]
-    },
-    "f9812a123a5303c2": {
-      "source": "查看并保持当前 Agent Control 版本",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/plugins/PluginManagementPage.tsx",
-          "line": 224,
-          "column": 9
         }
       ]
     },
@@ -8895,7 +8840,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 43,
+          "line": 41,
           "column": 47
         }
       ]

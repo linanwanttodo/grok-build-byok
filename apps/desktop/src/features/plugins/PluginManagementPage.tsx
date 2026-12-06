@@ -221,7 +221,7 @@ function PluginCard({ plugin, onOpen }: {
   const subtitle = systemPrompt
     ? t("由宿主在每个 Agent 回合注入系统提示词")
     : versionKeeper
-      ? t("查看并保持当前 Agent Control 版本")
+      ? t("查看并保持当前 agent-control 版本")
       : plugin.providers.map((provider) => pluginText(provider.displayName, locale)).join(" · ") || plugin.id;
   const importResource = plugin.resources.find((resource) => resource.import);
   const exportResource = plugin.resources.find((resource) => resource.resources.length > 0);

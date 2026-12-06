@@ -1,8 +1,8 @@
 <div align="center">
 
-# grok-build-byok
+# agent-control
 
-grok-build-byok 是一个运行在本机的 Cursor 模型网关，帮助你在 Cursor 中使用自己配置的模型服务。
+agent-control 是一个运行在本机的 Cursor 模型网关，帮助你在 Cursor 中使用自己配置的模型服务。
 
 [English README](./README.md) · [使用指南](https://docs.leokun.cn) · [下载](https://github.com/linanwanttodo/grok-build-byok/releases/latest) · [提交问题](https://github.com/linanwanttodo/grok-build-byok/issues)
 
@@ -13,20 +13,20 @@ grok-build-byok 是一个运行在本机的 Cursor 模型网关，帮助你在 C
 
 </div>
 
-![将 grok-build-byok 连接到多种模型 API](./images/en-brand-1.png)
+![将 agent-control 连接到多种模型 API](./images/en-brand-1.png)
 
-![grok-build-byok 控制面板](./images/en-home-1.png)
+![agent-control 控制面板](./images/en-home-1.png)
 
 ## 项目简介
 
-grok-build-byok 是一个开源的本地模型网关。它在你的设备上运行服务，接收 Cursor 发出的 Agent 请求，将请求转发到你配置的模型服务，并尽可能保留 Cursor Agent 的工具调用、Skills、MCP 和多轮对话能力。
+agent-control 是一个开源的本地模型网关。它在你的设备上运行服务，接收 Cursor 发出的 Agent 请求，将请求转发到你配置的模型服务，并尽可能保留 Cursor Agent 的工具调用、Skills、MCP 和多轮对话能力。
 
-grok-build-byok 是 [leookun/cursor-byok](https://github.com/leookun/cursor-byok) 的 fork，独立维护。
+agent-control 是 [leookun/cursor-byok](https://github.com/leookun/cursor-byok) 的 fork，独立维护。
 
 你可以连接兼容 OpenAI 或 Anthropic 协议的服务，自定义服务地址、模型 ID、API Key 和请求参数，也可以使用 Cursor 平台默认选项之外的模型通道。
 
 > [!IMPORTANT]
-> grok-build-byok 免费且开源，但你连接的模型服务商可能会按用量收费。本项目是独立项目，与 Cursor 或其开发者没有关联，也未获得其认可。
+> agent-control 免费且开源，但你连接的模型服务商可能会按用量收费。本项目是独立项目，与 Cursor 或其开发者没有关联，也未获得其认可。
 
 ## 主要功能
 
@@ -42,9 +42,9 @@ grok-build-byok 是 [leookun/cursor-byok](https://github.com/leookun/cursor-byok
 ## 快速开始
 
 1. 从 [GitHub Releases](https://github.com/linanwanttodo/grok-build-byok/releases/latest) 下载适合你操作系统的最新版本。
-2. 启动 grok-build-byok，打开 **Cursor 配置**，按提示初始化本地 CA（证书颁发机构）。
+2. 启动 agent-control，打开 **Cursor 配置**，按提示初始化本地 CA（证书颁发机构）。
 3. 在模型设置中添加模型，填写服务地址、API Key 和模型名称，然后保存并运行 **测试**。
-4. 确认测试通过后，保持 grok-build-byok 运行。
+4. 确认测试通过后，保持 agent-control 运行。
 5. **首次升级 Cursor 或首次配置模型后，完全退出并重新启动 Cursor，然后新开一个对话**。在模型列表中选择已配置的模型，开始使用 Agent。
 
 完整的安装步骤、配置说明和常见问题，请参阅[中文使用指南](https://docs.leokun.cn/zh/docs)。
@@ -54,7 +54,7 @@ grok-build-byok 是 [leookun/cursor-byok](https://github.com/leookun/cursor-byok
 
 ## Remote SSH
 
-请使用 **Cursor 3.21.16 或更高版本**。保持本机 grok-build-byok 运行，并完成本地 CA、代理接管和模型配置。grok-build-byok 的 **Cursor → Remote SSH 指南** 提供相同的步骤和可复制的设置。
+请使用 **Cursor 3.21.16 或更高版本**。保持本机 agent-control 运行，并完成本地 CA、代理接管和模型配置。agent-control 的 **Cursor → Remote SSH 指南** 提供相同的步骤和可复制的设置。
 
 1. 在 Cursor 中连接 SSH 主机。
 2. 在 Cursor 设置中选择 **Remote [SSH: 主机]**，打开该主机的远程设置 JSON。每个 SSH 主机需单独配置，不能只修改本地 User 或工作区设置。合并以下属性，保留其他已有设置：
@@ -71,7 +71,7 @@ grok-build-byok 是 [leookun/cursor-byok](https://github.com/leookun/cursor-byok
 ```text
 SSH 工作区 / 远程 Agent
     → Cursor 原生推理路由 → 本机 Cursor 客户端
-    → 本机 grok-build-byok → 已配置的模型服务商
+    → 本机 agent-control → 已配置的模型服务商
 工具仍在 SSH 工作区执行。
 ```
 
@@ -130,7 +130,7 @@ Cursor 的 Tab 补全由独立的 TAB 服务处理，不经过模型通道。你
 
 ## 与官方账号并存
 
-新版设计支持 grok-build-byok 与 Cursor 官方服务并存：
+新版设计支持 agent-control 与 Cursor 官方服务并存：
 
 - 直接在 Cursor 中登录自己的账号。如果之前使用旧版生成的 fake 账户，请先退出该账户，再登录自己的账号。
 - 账号拥有官方额度时，官方模型和本地模型可以随时切换混用。
@@ -144,7 +144,7 @@ Cursor 客户端
     │
     │ Agent 请求与工具结果
     ▼
-grok-build-byok 本地服务
+agent-control 本地服务
     │
     │ OpenAI / Anthropic 兼容请求
     ▼
@@ -156,7 +156,7 @@ API Key、模型配置和应用设置保存在本机。模型请求仍会发送�
 ## 项目结构
 
 ```text
-grok-build-byok/
+agent-control/
 ├── apps/
 │   ├── desktop/
 │   │   ├── src/
@@ -250,7 +250,7 @@ make build-docker    # 构建 Docker 镜像
 - [Telegram 社区](https://t.me/cursor_byok)
 - QQ 群：`1095916242`、`1094411438`、`1095918002`、`1094419321`
 
-提交问题时，请附上操作系统、grok-build-byok 版本、模型类型、请求协议、已脱敏的服务地址、错误信息和复现步骤。请勿公开 API Key 或其他凭据。
+提交问题时，请附上操作系统、agent-control 版本、模型类型、请求协议、已脱敏的服务地址、错误信息和复现步骤。请勿公开 API Key 或其他凭据。
 
 ## 参与贡献
 

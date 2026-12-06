@@ -21,7 +21,7 @@ export function RemoteSshHelp({ onClose }: { onClose: () => void }) {
 
   return <Modal open title={t("Remote SSH 设置指南")} onClose={onClose} closeLabel={t("关闭")}>
     <div className={`${styles.editor} ${helpStyles.content}`}>
-      <p>{t("需要 Agent 3.21.16 或更高版本。保持本机 Agent Control 运行，并先完成本地 CA 和模型配置。")}</p>
+      <p>{t("需要 Agent 3.21.16 或更高版本。保持本机 agent-control 运行，并先完成本地 CA 和模型配置。")}</p>
       <ol className={styles.editor}>
         <li>{t("连接 SSH 主机，在 Agent 设置中选择 Remote [SSH: 主机]，打开该主机的远程设置 JSON。每个 SSH 主机需单独设置。")}</li>
         <li>
@@ -40,7 +40,7 @@ export function RemoteSshHelp({ onClose }: { onClose: () => void }) {
           {copyState === "failed" && t("复制失败。请手动选择并复制上方 JSON，或在桌面应用中重试。")}
         </p>
       </div>
-      <p>{t("该设置让远程推理经 Agent 客户端回到本机 Agent Control，无需 SSH 隧道，也无需在远程主机安装本地 CA。工具仍在 SSH 工作区执行。")}</p>
+      <p>{t("该设置让远程推理经 Agent 客户端回到本机 agent-control，无需 SSH 隧道，也无需在远程主机安装本地 CA。工具仍在 SSH 工作区执行。")}</p>
       <p>{t("本地接管状态只反映本机代理配置，不能验证 SSH 是否可用。请分别测试 Agent、工具调用、MCP、Skills、Tab 和提交信息生成。")}</p>
       <p>{t("若出现连接 127.0.0.1 失败，远程进程的 localhost 指向远程主机，不是本机；请先检查远程设置是否生效。证书错误需根据报错进程和目标地址单独诊断，不要关闭 TLS 验证或复制 CA 私钥。")}</p>
     </div>

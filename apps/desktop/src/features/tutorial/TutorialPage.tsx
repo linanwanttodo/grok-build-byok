@@ -10,7 +10,7 @@ export function TutorialPage() {
   const content = <div className={styles.page}>
     <TitledCard title={t("安装与首次启动")}>
       <Steps items={[
-        t("下载并运行 Agent Control 可执行文件，桌面窗口会同时启动本地服务。"),
+        t("下载并运行 agent-control 可执行文件，桌面窗口会同时启动本地服务。"),
         t("所有数据保存在用户目录的 grok-build-db 目录中，首次启动会创建新数据库。"),
       ]} />
     </TitledCard>
@@ -19,7 +19,7 @@ export function TutorialPage() {
         t("打开「Cursor」页面，点击「初始化 CA」。"),
         t("点击「打开终端」，把自动复制的安装命令粘贴到终端并执行。"),
         t("按提示输入系统密码，等待证书安装完成。"),
-        t("回到 Agent Control，CA 状态应显示为 Ready，然后开启本地接管。"),
+        t("回到 agent-control，CA 状态应显示为 Ready，然后开启本地接管。"),
         t("完全退出并重新启动 Cursor，新开一个对话后再选择模型。"),
       ]} />
       <p className={styles.note}>{t("CA 未安装或被系统更新移除时，Cursor 的推理请求会直连官方，表现为「Unknown model ID」或 Auto 使用官方额度。")}</p>
