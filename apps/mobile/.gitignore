@@ -1,6 +1,0 @@
-node_modules/
-.expo/
-dist/
-*.tsbuildinfo
-/android
-/ios

@@ -115,23 +115,3 @@ jobs:
       - name: Check types and production build
         working-directory: apps/desktop
         run: npm run check
-
-  mobile:
-    name: Mobile
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/mobile/package-lock.json
-
-      - name: Install dependencies
-        working-directory: apps/mobile
-        run: npm ci
-
-      - name: Typecheck
-        working-directory: apps/mobile
-        run: npm run typecheck
