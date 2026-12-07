@@ -4,20 +4,25 @@ use std::collections::HashSet;
 
 use crate::{
     model::{
-        estimate_context_tokens, estimate_projected_messages_tokens, CanonicalMessage, PreparedRun,
-        ProjectedContent, ProjectedMessage, Role,
+        estimate_context_tokens, estimate_projected_messages_tokens, CanonicalMessage, ContentPart,
+        MessageContent, PreparedRun, ProjectedContent, ProjectedMessage, Role,
     },
     store::ContextUsageAnchor,
 };
 
 const FALLBACK_CHARS: usize = 12_000;
+const FALLBACK_ENTRY_CHARS: usize = 1_200;
+const FALLBACK_LINE_CHARS: usize = 400;
 
 /// Default compaction trigger, as a percentage of the context window: compact
 /// once estimated usage reaches 90% of the window, keeping the remaining 10%
 /// free for the estimate running behind the provider and request overhead.
 pub(super) const DEFAULT_COMPACTION_PERCENT: u8 = 90;
 pub(super) const OUTPUT_TOKENS: u64 = 4_096;
-pub(super) const INSTRUCTIONS: &str = "Summarize the conversation for the next model turn. Preserve goals, constraints, decisions, files, commands, errors, results, and unfinished work. Do not call tools. Return only the concise durable summary.";
+pub(super) const INSTRUCTIONS: &str = include_str!("../../prompt/cursor/compaction/prompt.md");
+
+/// Summary headings the fallback and the model are both expected to provide.
+pub(super) const REQUIRED_SECTIONS: [&str; 2] = ["## Goal", "## Open work"];
 
 /// Usable prompt budget: the configured percentage of the window, defaulting to 90%.
 pub(super) fn context_budget(context_window: u64, percent: Option<u8>) -> u64 {
@@ -195,17 +200,208 @@ pub(super) fn partition(
     (compactable, retained)
 }
 
+/// Whether a model summary carries the durable structure future turns need.
+///
+/// A missing section is reported but does not discard the model summary: the
+/// model's own words beat a mechanical extraction. Only an empty summary
+/// falls back.
+pub(super) fn summary_has_structure(summary: &str) -> bool {
+    let summary = summary.trim();
+    summary.len() >= 80
+        && REQUIRED_SECTIONS
+            .iter()
+            .all(|section| summary.contains(section))
+}
+
+/// Deterministic summary used when the summarizer fails or ignores the format.
+///
+/// Unlike a raw history dump, this keeps the recovery-critical facts readable:
+/// the original goal, the latest state, files, commands, and errors. Older
+/// entries are trimmed per section so the output stays inside the fallback
+/// budget without cutting the required headings.
 pub(super) fn fallback_summary(messages: &[CanonicalMessage]) -> String {
-    let serialized = serde_json::to_string(messages).unwrap_or_default();
-    let start = serialized
-        .char_indices()
-        .rev()
-        .nth(FALLBACK_CHARS.saturating_sub(1))
-        .map_or(0, |(index, _)| index);
+    let mut goal = None;
+    let mut open_work = None;
+    let mut previous_summary = None;
+    let mut constraints = Vec::new();
+    let mut files = Vec::new();
+    let mut commands = Vec::new();
+    let mut errors = Vec::new();
+
+    for message in messages {
+        match &message.content {
+            MessageContent::Parts { parts } => {
+                let text = parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        ContentPart::Text { text } => Some(text.as_str()),
+                        ContentPart::Image { .. } => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let text = text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                if let Some(inner) = summary_body(text) {
+                    previous_summary = Some(single_line(inner, FALLBACK_ENTRY_CHARS));
+                    continue;
+                }
+                if goal.is_none() {
+                    goal = Some(single_line(text, FALLBACK_ENTRY_CHARS));
+                } else if message.role == Role::User {
+                    push_bounded(
+                        &mut constraints,
+                        format!("- {}", single_line(text, FALLBACK_LINE_CHARS)),
+                        6,
+                    );
+                } else if message.role == Role::Assistant {
+                    open_work = Some(single_line(text, FALLBACK_ENTRY_CHARS));
+                }
+            }
+            MessageContent::Assistant {
+                text, tool_calls, ..
+            } => {
+                if !text.trim().is_empty() {
+                    open_work = Some(single_line(text, FALLBACK_ENTRY_CHARS));
+                }
+                for call in tool_calls {
+                    if is_edit_tool(&call.name) {
+                        push_bounded(
+                            &mut files,
+                            format!("- {} {}", call.name, tool_target(call)),
+                            10,
+                        );
+                    } else if is_shell_tool(&call.name) {
+                        if let Some(command) =
+                            call.arguments.get("command").and_then(|v| v.as_str())
+                        {
+                            push_bounded(
+                                &mut commands,
+                                format!("- $ {}", single_line(command, FALLBACK_LINE_CHARS)),
+                                8,
+                            );
+                        }
+                    }
+                }
+            }
+            MessageContent::ToolResult(result) => {
+                let content = single_line(&result.content, FALLBACK_LINE_CHARS);
+                if result.is_error {
+                    push_bounded(&mut errors, format!("- {}: {content}", result.name), 8);
+                } else if is_edit_tool(&result.name) {
+                    push_bounded(&mut files, format!("- {} (ok): {content}", result.name), 10);
+                } else if is_shell_tool(&result.name) {
+                    push_bounded(&mut commands, format!("- {}: {content}", result.name), 8);
+                }
+            }
+        }
+    }
+
+    let mut sections: Vec<(&str, Vec<String>)> = Vec::new();
+    if let Some(goal) = goal {
+        sections.push(("## Goal", vec![format!("- {goal}")]));
+    }
+    sections.push((
+        "## Open work",
+        vec![format!(
+            "- {}",
+            open_work.unwrap_or_else(|| {
+                "Continue from the latest user request and conversation state.".into()
+            })
+        )],
+    ));
+    if let Some(summary) = previous_summary {
+        sections.push(("## Previous summary", vec![format!("- {summary}")]));
+    }
+    for (title, entries) in [
+        ("## User constraints", constraints),
+        ("## Files and changes", files),
+        ("## Commands and results", commands),
+        ("## Errors and fixes", errors),
+    ] {
+        if !entries.is_empty() {
+            sections.push((title, entries));
+        }
+    }
+
+    let mut output = String::new();
+    for (title, entries) in sections {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str(title);
+        output.push('\n');
+        for entry in entries {
+            output.push_str(&entry);
+            output.push('\n');
+        }
+    }
+    let output = output.trim_end().to_string();
+    if output.len() <= FALLBACK_CHARS {
+        return output;
+    }
+    let mut end = FALLBACK_CHARS;
+    while end > 0 && !output.is_char_boundary(end) {
+        end -= 1;
+    }
     format!(
-        "Durable recent conversation state:\n{}",
-        &serialized[start..]
+        "{}\n[summary truncated at {FALLBACK_CHARS} bytes]",
+        output[..end].trim_end()
     )
+}
+
+fn summary_body(text: &str) -> Option<&str> {
+    let start = text.find("<conversation_summary>")? + "<conversation_summary>".len();
+    let end = text[start..].find("</conversation_summary>")? + start;
+    Some(text[start..end].trim())
+}
+
+fn push_bounded(entries: &mut Vec<String>, entry: String, limit: usize) {
+    if entries.len() == limit {
+        entries.remove(0);
+    }
+    entries.push(entry);
+}
+
+fn single_line(value: &str, limit: usize) -> String {
+    let mut text = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.len() > limit {
+        let mut end = limit;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str("...");
+    }
+    text
+}
+
+fn tool_target(call: &crate::model::ToolCallContent) -> String {
+    for key in ["path", "file_path", "filePath", "target_notebook"] {
+        if let Some(value) = call.arguments.get(key).and_then(|value| value.as_str()) {
+            return single_line(value, FALLBACK_LINE_CHARS);
+        }
+    }
+    String::new()
+}
+
+fn is_edit_tool(name: &str) -> bool {
+    matches!(
+        normalized_tool_name(name).as_str(),
+        "write" | "strreplace" | "editnotebook" | "patchedit" | "patcheditlines" | "patcheditspan"
+    )
+}
+
+fn is_shell_tool(name: &str) -> bool {
+    matches!(normalized_tool_name(name).as_str(), "shell" | "bash")
+}
+
+fn normalized_tool_name(name: &str) -> String {
+    name.chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 #[cfg(test)]
@@ -213,7 +409,7 @@ mod tests {
     use super::*;
     use crate::model::{
         project_messages, CheckpointId, ContentPart, ConversationId, ModelSpec, Origin, PromptSpec,
-        Role, RunAction, RunId, RunKind,
+        Role, RunAction, RunId, RunKind, ToolCallContent, ToolResultContent,
     };
 
     fn prepared(context_window_tokens: u64) -> PreparedRun {
@@ -513,5 +709,131 @@ mod tests {
         assert!(validate_compacted(&prepared(window - 10), &projected)
             .unwrap_err()
             .contains("context overflow after compaction"));
+    }
+
+    fn assistant_with_call(
+        text: &str,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> CanonicalMessage {
+        CanonicalMessage {
+            message_id: format!("assistant:{name}"),
+            role: Role::Assistant,
+            origin: Origin::Assistant,
+            content: MessageContent::Assistant {
+                text: text.into(),
+                thinking: String::new(),
+                tool_round_id: None,
+                replay_state: None,
+                tool_calls: vec![ToolCallContent {
+                    index: 0,
+                    call_id: format!("call:{name}"),
+                    name: name.into(),
+                    arguments,
+                }],
+            },
+            runtime_event_id: None,
+        }
+    }
+
+    fn tool_result(name: &str, content: &str, is_error: bool) -> CanonicalMessage {
+        CanonicalMessage {
+            message_id: format!("result:{name}"),
+            role: Role::Tool,
+            origin: Origin::Tool,
+            content: MessageContent::ToolResult(ToolResultContent {
+                call_id: format!("call:{name}"),
+                name: name.into(),
+                content: content.into(),
+                is_error,
+                image: None,
+                provider_parts: Vec::new(),
+            }),
+            runtime_event_id: None,
+        }
+    }
+
+    #[test]
+    fn fallback_summary_keeps_durable_facts_readable() {
+        let messages = vec![
+            CanonicalMessage::text(
+                "u1",
+                Role::User,
+                Origin::Runtime,
+                "Fix the failing build in /repo/src/main.rs and keep the CLI stable.",
+            ),
+            assistant_with_call(
+                "Editing the entry point.",
+                "Write",
+                serde_json::json!({"path": "/repo/src/main.rs"}),
+            ),
+            assistant_with_call(
+                "Running the test suite.",
+                "Shell",
+                serde_json::json!({"command": "cargo test --workspace"}),
+            ),
+            tool_result(
+                "Shell",
+                "error[E0425]: cannot find value `config` in this scope",
+                true,
+            ),
+            CanonicalMessage::text(
+                "a2",
+                Role::Assistant,
+                Origin::Assistant,
+                "Next: fix the missing config import and rerun the tests.",
+            ),
+        ];
+
+        let summary = fallback_summary(&messages);
+
+        assert!(summary.starts_with("## Goal"));
+        assert!(summary.contains("/repo/src/main.rs"));
+        assert!(summary.contains("## Open work"));
+        assert!(summary.contains("fix the missing config import"));
+        assert!(summary.contains("## Files and changes"));
+        assert!(summary.contains("## Commands and results"));
+        assert!(summary.contains("cargo test --workspace"));
+        assert!(summary.contains("## Errors and fixes"));
+        assert!(summary.contains("E0425"));
+        assert!(!summary.contains("\"message_id\""));
+        assert!(!summary.contains("{\""));
+    }
+
+    #[test]
+    fn fallback_summary_carries_a_previous_summary_forward() {
+        let messages = vec![
+            CanonicalMessage::text(
+                "u1",
+                Role::User,
+                Origin::Runtime,
+                "<conversation_summary>\n## Goal\nOld goal\n</conversation_summary>",
+            ),
+            CanonicalMessage::text("u2", Role::User, Origin::Runtime, "New request"),
+        ];
+
+        let summary = fallback_summary(&messages);
+
+        assert!(summary.contains("## Previous summary"));
+        assert!(summary.contains("Old goal"));
+        assert!(summary.contains("## Open work"));
+    }
+
+    #[test]
+    fn only_structured_summaries_are_reported_as_structured() {
+        let good = "## Goal\nShip the parser with backward-compatible output.\n\n## Open work\nRun the failing parser test and fix the remaining mismatch.";
+        assert!(summary_has_structure(good));
+        assert!(!summary_has_structure(
+            "A prose summary without durable sections."
+        ));
+        assert!(!summary_has_structure("## Goal\nToo short."));
+        assert!(!summary_has_structure("## Goal\nSome work is still pending but the section heading is missing from the open work part of this summary."));
+    }
+
+    #[test]
+    fn compaction_instructions_and_manual_prompt_share_one_source() {
+        assert!(INSTRUCTIONS.contains("## Goal"));
+        assert!(INSTRUCTIONS.contains("## Open work"));
+        assert!(INSTRUCTIONS.contains("<conversation_summary>"));
     }
 }

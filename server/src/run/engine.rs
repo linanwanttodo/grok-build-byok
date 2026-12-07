@@ -15,7 +15,8 @@ use crate::{
 
 use super::{
     consume_model_cycle,
-    model_retry::{should_retry, MODEL_RETRY_DELAY},
+    governor::{GovernorLimits, RunGovernor},
+    model_retry::{retry_delay, should_retry},
     CommitBarrier, CommitCause, MessagesCommitted, RunCommand, RunEvent, RunFailure, RunOutcome,
     RunPort,
 };
@@ -118,6 +119,7 @@ impl RunEngine {
             Ok(anchor) => anchor,
             Err(error) => return (RunOutcome::Failed(error.into()), usage),
         };
+        let mut governor = RunGovernor::new(GovernorLimits::default());
         tracing::info!(
             checkpoint_id = checkpoint.0,
             "Run claimed conversation ownership"
@@ -179,6 +181,7 @@ impl RunEngine {
                     assistant: round.assistant.clone(),
                     calls: round.calls.clone(),
                     recovered_started_at_ms: Some(round.started_at_ms),
+                    governor: &mut governor,
                 },
                 Vec::new(),
             )
@@ -200,6 +203,9 @@ impl RunEngine {
         'model: loop {
             if cancellation.is_cancelled() {
                 return (RunOutcome::Cancelled, usage);
+            }
+            if let Err(message) = governor.begin_model_cycle() {
+                return (RunOutcome::Failed(RunFailure::Protocol(message)), usage);
             }
             let messages = match self.store.load_checkpoint_messages(checkpoint).await {
                 Ok(messages) => messages,
@@ -465,11 +471,12 @@ impl RunEngine {
                         }
                         retries += 1;
                         let message = failure_message(&cycle_failure.failure);
+                        let delay = retry_delay(retries, &message);
                         tracing::warn!(
                             provider_call_index,
                             retries,
-                            max_retries = super::model_retry::MAX_MODEL_RETRIES,
-                            delay_ms = MODEL_RETRY_DELAY.as_millis() as u64,
+                            max_retries = super::model_retry::max_model_retries(),
+                            delay_ms = delay.as_millis() as u64,
                             %message,
                             checkpoint_id = checkpoint.0,
                             "model attempt failed; retrying from current checkpoint"
@@ -487,7 +494,7 @@ impl RunEngine {
                             return (client_failure(), usage);
                         }
 
-                        let delay = tokio::time::sleep(MODEL_RETRY_DELAY);
+                        let delay = tokio::time::sleep(delay);
                         tokio::pin!(delay);
                         loop {
                             tokio::select! {
@@ -572,15 +579,18 @@ impl RunEngine {
                         usage,
                     );
                 }
-                let summary = cycle.text.trim().to_string();
-                if summary.is_empty() {
-                    return (
-                        RunOutcome::Failed(RunFailure::Protocol(
-                            "compaction model returned an empty summary".into(),
-                        )),
-                        usage,
-                    );
-                }
+                let summary = cycle.text.trim();
+                let summary = if summary.is_empty() {
+                    tracing::warn!("manual compaction returned an empty summary; using fallback");
+                    super::compaction::fallback_summary(&messages)
+                } else {
+                    if !super::compaction::summary_has_structure(summary) {
+                        tracing::warn!(
+                            "manual compaction summary is missing the expected sections; keeping it"
+                        );
+                    }
+                    summary.to_string()
+                };
                 let event_id = format!("summary:{}", prepared.run_id);
                 let summary_message = CanonicalMessage {
                     message_id: format!("runtime:{event_id}"),
@@ -665,6 +675,34 @@ impl RunEngine {
             }
 
             if cycle.calls.is_empty() {
+                if let Some(reminder) = governor.final_verification_reminder() {
+                    let event_id = format!(
+                        "governor-verify:{}:{}",
+                        prepared.run_id,
+                        governor.verification_reminders_sent()
+                    );
+                    let mut reminder_message = CanonicalMessage::text(
+                        format!("runtime:{event_id}"),
+                        Role::User,
+                        Origin::Runtime,
+                        reminder,
+                    );
+                    reminder_message.runtime_event_id = Some(event_id);
+                    checkpoint = match self
+                        .store
+                        .append_checkpoint(
+                            &prepared.conversation_id,
+                            &prepared.run_id,
+                            checkpoint,
+                            &[reminder_message],
+                        )
+                        .await
+                    {
+                        Ok(checkpoint) => checkpoint,
+                        Err(error) => return (RunOutcome::Failed(error.into()), usage),
+                    };
+                    continue 'model;
+                }
                 let assistant = CanonicalMessage {
                     message_id: format!("{}:assistant:{provider_call_index}", prepared.run_id),
                     role: Role::Assistant,
@@ -773,6 +811,7 @@ impl RunEngine {
                     },
                     calls: cycle.calls,
                     recovered_started_at_ms: None,
+                    governor: &mut governor,
                 },
                 pending_insertions,
             )
@@ -904,7 +943,13 @@ impl RunEngine {
                 failure.usage,
             ),
             (false, Ok(cycle)) if cycle.calls.is_empty() && !cycle.text.trim().is_empty() => {
-                (cycle.text.trim().to_string(), cycle.usage)
+                let summary = cycle.text.trim();
+                if !super::compaction::summary_has_structure(summary) {
+                    tracing::warn!(
+                        "automatic compaction summary is missing the expected sections; keeping it"
+                    );
+                }
+                (summary.to_string(), cycle.usage)
             }
             (false, Ok(cycle)) => {
                 tracing::warn!("automatic compaction returned no usable summary; using fallback");

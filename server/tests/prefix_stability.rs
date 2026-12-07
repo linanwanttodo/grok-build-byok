@@ -201,7 +201,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "CreateGoal",
             "UpdateGoal",
         ],
-        "492601c3f51d8329ca78f7e13ef60397c43a2e382435730e9860568a18694b5f",
+        "4ecab3ad33d148710f8d00c507bc53e6b66bac86946fa7b2317eacb8c3c8d589",
     );
     assert_mode(
         &assets,
@@ -225,7 +225,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "CreateGoal",
             "UpdateGoal",
         ],
-        "73a242c0a1d4987dfd43f20d19fe3a91fdd5913773b02b9f40cc350d5ffd3009",
+        "38cd2b9c76204bcedc3de3923edb33efa6781a4523f782649c5afccc8308a68d",
     );
     assert_mode(
         &assets,
@@ -251,7 +251,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "CreateGoal",
             "UpdateGoal",
         ],
-        "492601c3f51d8329ca78f7e13ef60397c43a2e382435730e9860568a18694b5f",
+        "4ecab3ad33d148710f8d00c507bc53e6b66bac86946fa7b2317eacb8c3c8d589",
     );
     assert_mode(
         &assets,
@@ -282,7 +282,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "send-message-to-agent",
             "AWAIT",
         ],
-        "815c8a7fe25be959176541424001e394b408fd2ab294e4106cf060fc78882af3",
+        "6016359c2d467dc4e5d6d62e1bccdbfe6c2f31cd6ebbb6e2269f3c145e991e03",
     );
     assert_mode(
         &assets,
@@ -309,7 +309,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleSearch",
             "SembleFindRelated",
         ],
-        "f20efd5939e625ef40d459dac68bab5996a8c7b3c7c4279981f7ad6e855ab215",
+        "38c912993ed0ce2a5d9b90ecae2886a55839b9e025e8d054cf44c36e924bf6f6",
     );
     assert_mode(
         &assets,
@@ -319,7 +319,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
     );
     assert_eq!(
         schema_digest(&assets.mode(Mode::Agent).tools),
-        "b03066b6b515c4aadc4cea13445f5d0921eddc4ce5d53a68009a6848f5cf7ded"
+        "d8f19ea594af53563e6ebecf80482946ecf277b7e8318ade68e64f9b38eec0bc"
     );
     let task = assets
         .mode(Mode::Agent)
@@ -517,6 +517,39 @@ fn agent_system_prompt_is_static_and_substitutes_the_model_name() {
     assert!(!prompt.contains("test-model-hash"));
     assert!(!prompt.contains("{{FAKE_MODEL_NAME}}"));
     assert!(!prompt.contains("<user_info>"));
+}
+
+#[test]
+fn engineering_policy_is_appended_to_working_modes_but_not_compaction() {
+    let assets = PromptAssets::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("prompt/cursor")
+            .as_path(),
+    )
+    .unwrap();
+    let compiler = PromptCompiler::new(assets);
+    let agent = compiler
+        .prompt_spec(Mode::Agent, &ModelSpec::new("model"), &[], false)
+        .unwrap();
+    let plan = compiler
+        .prompt_spec(Mode::Plan, &ModelSpec::new("model"), &[], false)
+        .unwrap();
+    let compaction = compiler
+        .prompt_spec(Mode::Compaction, &ModelSpec::new("model"), &[], false)
+        .unwrap();
+
+    let policy = "# Engineering policy";
+    assert_eq!(agent.instructions.matches(policy).count(), 1);
+    assert_eq!(plan.instructions.matches(policy).count(), 1);
+    assert!(agent
+        .instructions
+        .ends_with("who has not seen your tool calls."));
+    assert!(!compaction.instructions.contains(policy));
+
+    let again = compiler
+        .prompt_spec(Mode::Agent, &ModelSpec::new("model"), &[], false)
+        .unwrap();
+    assert_eq!(agent.instructions, again.instructions);
 }
 
 #[test]

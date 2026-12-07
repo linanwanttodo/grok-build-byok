@@ -13,11 +13,12 @@ use super::{
     RunOutcome, RunPort,
 };
 
-pub(super) struct ToolRound {
+pub(super) struct ToolRound<'a> {
     pub id: ToolRoundId,
     pub assistant: ToolRoundAssistant,
     pub calls: Vec<ToolCall>,
     pub recovered_started_at_ms: Option<u64>,
+    pub governor: &'a mut super::governor::RunGovernor,
 }
 
 pub(super) async fn execute(
@@ -26,7 +27,7 @@ pub(super) async fn execute(
     client: &mut RunPort,
     cancellation: &CancellationToken,
     mut checkpoint: CheckpointId,
-    round: ToolRound,
+    round: ToolRound<'_>,
     insertions: Vec<MessageBatch>,
 ) -> std::result::Result<CheckpointId, RunOutcome> {
     let ToolRound {
@@ -34,7 +35,11 @@ pub(super) async fn execute(
         assistant,
         calls,
         recovered_started_at_ms,
+        governor,
     } = round;
+    if let Err(message) = governor.begin_tool_round() {
+        return Err(RunOutcome::Failed(RunFailure::Protocol(message)));
+    }
     store
         .create_tool_round(
             &round_id,
@@ -84,6 +89,12 @@ pub(super) async fn execute(
                 let call_id = result.call_id.clone();
                 if completed_call_ids.contains(&call_id) {
                     continue;
+                }
+                let mut result = result;
+                if let Some(call) = calls.iter().find(|call| call.call_id == call_id) {
+                    if let Err(message) = governor.observe_tool_result(call, &mut result) {
+                        return Err(RunOutcome::Failed(RunFailure::Protocol(message)));
+                    }
                 }
                 let committed = store
                     .commit_tool_result(

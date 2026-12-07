@@ -72,6 +72,8 @@ pub struct ModeAssets {
 #[derive(Clone, Debug)]
 pub struct PromptAssets {
     modes: [ModeAssets; 8],
+    /// Server-owned engineering policy appended to every working mode.
+    engineering: String,
 }
 
 impl PromptAssets {
@@ -104,6 +106,10 @@ impl PromptAssets {
             &asset("tools.json")?
                 .ok_or_else(|| Error::Config("missing Cursor tools.json".into()))?,
         )?;
+        let engineering = asset("engineering.md")?
+            .ok_or_else(|| Error::Config("missing engineering policy".into()))?
+            .trim()
+            .to_string();
         let mut modes = Vec::with_capacity(8);
         for mode in [
             Mode::Agent,
@@ -133,11 +139,16 @@ impl PromptAssets {
             modes: modes
                 .try_into()
                 .map_err(|_| Error::Config("incomplete Cursor prompt mode catalog".into()))?,
+            engineering,
         })
     }
 
     pub fn mode(&self, mode: Mode) -> &ModeAssets {
         &self.modes[mode.index()]
+    }
+
+    pub fn engineering(&self) -> &str {
+        &self.engineering
     }
 }
 

@@ -1,0 +1,392 @@
+//! Guards one Run against unproductive tool loops and runaway budgets.
+//!
+//! The governor never rewrites committed history. Reminders are appended to
+//! the tool result content once, at commit time, so the provider-visible
+//! prefix stays append-only. Repeated identical *failing* calls terminate the
+//! run with a readable reason instead of burning budget forever.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::time::{Duration, Instant};
+
+use crate::model::{ToolCall, ToolResult};
+
+/// Identical failing results tolerated before the run is stopped.
+const REPEAT_FAILURE_LIMIT: u32 = 3;
+/// Identical failing results tolerated before a reminder is appended.
+const REPEAT_REMINDER_AT: u32 = 2;
+/// Identical successful results tolerated before a reminder is appended.
+const IDLE_SUCCESS_REMINDER_AT: u32 = 4;
+/// Verification reminders appended before an unverified final answer is accepted.
+const MAX_VERIFICATION_REMINDERS: u32 = 2;
+
+const FINGERPRINT_CONTENT_CHARS: usize = 512;
+const MAX_TOOL_ROUNDS: u32 = 256;
+const MAX_MODEL_CYCLES: u32 = 512;
+const MAX_WALL_TIME: Duration = Duration::from_secs(6 * 60 * 60);
+
+const REPEAT_FAILURE_REMINDER: &str = "<system_reminder>This exact tool call already failed with the same result. Do not repeat it unchanged: change the approach, gather different context, or report the blocker to the user.</system_reminder>";
+const IDLE_SUCCESS_REMINDER: &str = "<system_reminder>This exact tool call already returned the same result. Do not repeat it unchanged; continue with the next step or change the approach.</system_reminder>";
+const VERIFICATION_REMINDER: &str = "<system_reminder>You changed files but have not verified the changes. Run ReadLints on the edited paths and the project's build or test commands before finishing. If verification is impossible, say so in your final answer.</system_reminder>";
+
+/// Keywords that mark a Shell call as a verification command. Heuristic on
+/// purpose: a false positive only resets the reminder counter early.
+const VERIFICATION_COMMAND_KEYWORDS: [&str; 12] = [
+    "test",
+    "lint",
+    "build",
+    "check",
+    "typecheck",
+    "clippy",
+    "fmt",
+    "pytest",
+    "jest",
+    "mvn",
+    "gradle",
+    "cargo",
+];
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GovernorLimits {
+    pub max_tool_rounds: u32,
+    pub max_model_cycles: u32,
+    pub max_wall_time: Duration,
+}
+
+impl Default for GovernorLimits {
+    fn default() -> Self {
+        Self {
+            max_tool_rounds: MAX_TOOL_ROUNDS,
+            max_model_cycles: MAX_MODEL_CYCLES,
+            max_wall_time: MAX_WALL_TIME,
+        }
+    }
+}
+
+pub(super) struct RunGovernor {
+    limits: GovernorLimits,
+    started_at: Instant,
+    model_cycles: u32,
+    tool_rounds: u32,
+    results: HashMap<u64, u32>,
+    edits_since_verification: u32,
+    verification_reminders_sent: u32,
+}
+
+impl RunGovernor {
+    pub(super) fn new(limits: GovernorLimits) -> Self {
+        Self {
+            limits,
+            started_at: Instant::now(),
+            model_cycles: 0,
+            tool_rounds: 0,
+            results: HashMap::new(),
+            edits_since_verification: 0,
+            verification_reminders_sent: 0,
+        }
+    }
+
+    pub(super) fn begin_model_cycle(&mut self) -> Result<(), String> {
+        self.model_cycles += 1;
+        self.check_deadline()?;
+        if self.model_cycles > self.limits.max_model_cycles {
+            return Err(format!(
+                "Run stopped by the loop governor: {} model cycles exceed the budget of {}",
+                self.model_cycles, self.limits.max_model_cycles
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn begin_tool_round(&mut self) -> Result<(), String> {
+        self.tool_rounds += 1;
+        self.check_deadline()?;
+        if self.tool_rounds > self.limits.max_tool_rounds {
+            return Err(format!(
+                "Run stopped by the loop governor: {} tool rounds exceed the budget of {}",
+                self.tool_rounds, self.limits.max_tool_rounds
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_deadline(&self) -> Result<(), String> {
+        if self.started_at.elapsed() > self.limits.max_wall_time {
+            return Err(format!(
+                "Run stopped by the loop governor: wall time exceeded {:?}",
+                self.limits.max_wall_time
+            ));
+        }
+        Ok(())
+    }
+
+    /// Records one committed tool result. Appends a reminder to the result
+    /// content when the same call and result repeat, and fails the run once
+    /// identical failing calls keep coming.
+    pub(super) fn observe_tool_result(
+        &mut self,
+        call: &ToolCall,
+        result: &mut ToolResult,
+    ) -> Result<(), String> {
+        self.check_deadline()?;
+        if is_verification_call(call) && !result.is_error {
+            self.edits_since_verification = 0;
+        } else if is_edit_tool(&call.name) && !result.is_error {
+            self.edits_since_verification += 1;
+        }
+
+        let fingerprint = result_fingerprint(call, result);
+        let count = self.results.entry(fingerprint).or_insert(0);
+        *count += 1;
+        let count = *count;
+        if count >= REPEAT_FAILURE_LIMIT && result.is_error {
+            return Err(format!(
+                "Run stopped by the loop governor: {} returned the same failing result {} times",
+                call.name, count
+            ));
+        }
+        if (result.is_error && count == REPEAT_REMINDER_AT)
+            || (!result.is_error && count == IDLE_SUCCESS_REMINDER_AT)
+        {
+            let reminder = if result.is_error {
+                REPEAT_FAILURE_REMINDER
+            } else {
+                IDLE_SUCCESS_REMINDER
+            };
+            result.content.push_str(&format!("\n\n{reminder}"));
+        }
+        Ok(())
+    }
+
+    /// Returns the reminder to append when the model wants to finish with
+    /// unverified edits, or `None` when the final answer may be accepted.
+    pub(super) fn final_verification_reminder(&mut self) -> Option<String> {
+        if self.edits_since_verification == 0
+            || self.verification_reminders_sent >= MAX_VERIFICATION_REMINDERS
+        {
+            return None;
+        }
+        self.verification_reminders_sent += 1;
+        Some(VERIFICATION_REMINDER.to_string())
+    }
+
+    pub(super) fn verification_reminders_sent(&self) -> u32 {
+        self.verification_reminders_sent
+    }
+}
+
+fn is_edit_tool(name: &str) -> bool {
+    matches!(
+        normalized_tool_name(name).as_str(),
+        "write" | "strreplace" | "editnotebook" | "patchedit" | "patcheditlines" | "patcheditspan"
+    )
+}
+
+fn is_verification_call(call: &ToolCall) -> bool {
+    match normalized_tool_name(&call.name).as_str() {
+        "readlints" => true,
+        "shell" | "bash" => call
+            .arguments
+            .get("command")
+            .and_then(|value| value.as_str())
+            .is_some_and(|command| {
+                let command = command.to_ascii_lowercase();
+                VERIFICATION_COMMAND_KEYWORDS
+                    .iter()
+                    .any(|keyword| command.contains(keyword))
+            }),
+        _ => false,
+    }
+}
+
+fn normalized_tool_name(name: &str) -> String {
+    name.chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn result_fingerprint(call: &ToolCall, result: &ToolResult) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    normalized_tool_name(&call.name).hash(&mut hasher);
+    serde_json::to_string(&call.arguments)
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    result.is_error.hash(&mut hasher);
+    result
+        .content
+        .chars()
+        .take(FINGERPRINT_CONTENT_CHARS)
+        .collect::<String>()
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(name: &str, arguments: serde_json::Value) -> ToolCall {
+        ToolCall {
+            index: 0,
+            call_id: format!("call:{name}"),
+            model_call_id: "model".into(),
+            name: name.into(),
+            arguments_text: arguments.to_string(),
+            arguments,
+            argument_error: None,
+        }
+    }
+
+    fn failing_result(call: &ToolCall, content: &str) -> ToolResult {
+        ToolResult {
+            call_id: call.call_id.clone(),
+            content: content.into(),
+            is_error: true,
+            image: None,
+        }
+    }
+
+    fn ok_result(call: &ToolCall, content: &str) -> ToolResult {
+        ToolResult {
+            call_id: call.call_id.clone(),
+            content: content.into(),
+            is_error: false,
+            image: None,
+        }
+    }
+
+    #[test]
+    fn a_second_identical_failing_call_appends_one_reminder() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let shell = call("Shell", json!({"command": "cargo test"}));
+
+        let mut first = failing_result(&shell, "error: build failed");
+        governor.observe_tool_result(&shell, &mut first).unwrap();
+        assert!(!first.content.contains("system_reminder"));
+
+        let mut second = failing_result(&shell, "error: build failed");
+        governor.observe_tool_result(&shell, &mut second).unwrap();
+        assert!(second
+            .content
+            .contains("already failed with the same result"));
+        assert_eq!(second.content.matches("<system_reminder>").count(), 1);
+    }
+
+    #[test]
+    fn a_third_identical_failing_call_stops_the_run() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let shell = call("Shell", json!({"command": "cargo test"}));
+        for _ in 0..2 {
+            let mut result = failing_result(&shell, "error: build failed");
+            governor.observe_tool_result(&shell, &mut result).unwrap();
+        }
+        let mut third = failing_result(&shell, "error: build failed");
+        let error = governor
+            .observe_tool_result(&shell, &mut third)
+            .unwrap_err();
+        assert!(error.contains("Shell returned the same failing result 3 times"));
+    }
+
+    #[test]
+    fn different_results_and_successes_do_not_trip_the_failure_limit() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let shell = call("Shell", json!({"command": "cargo test"}));
+        for attempt in 0..5 {
+            let mut result = failing_result(&shell, &format!("error: attempt {attempt}"));
+            governor
+                .observe_tool_result(&shell, &mut result)
+                .unwrap_or_else(|error| panic!("distinct failures must not stop the run: {error}"));
+        }
+        let mut ok = ok_result(&shell, "done");
+        governor.observe_tool_result(&shell, &mut ok).unwrap();
+        assert!(!ok.content.contains("system_reminder"));
+    }
+
+    #[test]
+    fn an_idle_successful_repeat_is_reminded_without_stopping_the_run() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let grep = call("Grep", json!({"pattern": "config"}));
+        for _ in 0..(IDLE_SUCCESS_REMINDER_AT - 1) {
+            let mut result = ok_result(&grep, "no matches");
+            governor.observe_tool_result(&grep, &mut result).unwrap();
+        }
+        let mut last = ok_result(&grep, "no matches");
+        governor.observe_tool_result(&grep, &mut last).unwrap();
+        assert!(last.content.contains("already returned the same result"));
+    }
+
+    #[test]
+    fn edits_require_verification_before_the_final_answer() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let write = call("Write", json!({"path": "/repo/src/main.rs"}));
+        let mut result = ok_result(&write, "wrote 10 lines");
+        governor.observe_tool_result(&write, &mut result).unwrap();
+
+        assert!(governor.final_verification_reminder().is_some());
+        assert!(governor.final_verification_reminder().is_some());
+        assert!(governor.final_verification_reminder().is_none());
+
+        let lint = call("ReadLints", json!({}));
+        let mut lint_result = ok_result(&lint, "no diagnostics");
+        governor
+            .observe_tool_result(&lint, &mut lint_result)
+            .unwrap();
+        assert!(governor.final_verification_reminder().is_none());
+    }
+
+    #[test]
+    fn a_verification_shell_command_resets_the_pending_edits() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let write = call("Write", json!({"path": "/repo/src/main.rs"}));
+        let mut result = ok_result(&write, "wrote 10 lines");
+        governor.observe_tool_result(&write, &mut result).unwrap();
+
+        let test = call("Shell", json!({"command": "cargo test --workspace"}));
+        let mut test_result = ok_result(&test, "test result: ok");
+        governor
+            .observe_tool_result(&test, &mut test_result)
+            .unwrap();
+        assert!(governor.final_verification_reminder().is_none());
+
+        let ls = call("Shell", json!({"command": "ls src"}));
+        let mut ls_result = ok_result(&ls, "main.rs");
+        governor.observe_tool_result(&ls, &mut ls_result).unwrap();
+        assert!(governor.final_verification_reminder().is_none());
+
+        let rewrite = call("Write", json!({"path": "/repo/src/lib.rs"}));
+        let mut rewrite_result = ok_result(&rewrite, "wrote 4 lines");
+        governor
+            .observe_tool_result(&rewrite, &mut rewrite_result)
+            .unwrap();
+        assert!(governor.final_verification_reminder().is_some());
+    }
+
+    #[test]
+    fn budgets_stop_the_run_with_readable_reasons() {
+        let mut governor = RunGovernor::new(GovernorLimits {
+            max_tool_rounds: 1,
+            max_model_cycles: 1,
+            max_wall_time: Duration::from_secs(3600),
+        });
+        governor.begin_model_cycle().unwrap();
+        governor.begin_tool_round().unwrap();
+        assert!(governor
+            .begin_tool_round()
+            .unwrap_err()
+            .contains("tool rounds"));
+        assert!(governor
+            .begin_model_cycle()
+            .unwrap_err()
+            .contains("model cycles"));
+
+        let mut governor = RunGovernor::new(GovernorLimits {
+            max_tool_rounds: 10,
+            max_model_cycles: 10,
+            max_wall_time: Duration::ZERO,
+        });
+        let error = governor.begin_model_cycle().unwrap_err();
+        assert!(error.contains("wall time"));
+    }
+}

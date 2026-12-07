@@ -4,6 +4,7 @@ mod command;
 mod compaction;
 mod engine;
 mod event;
+mod governor;
 mod handle;
 mod history;
 mod messages;

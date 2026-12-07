@@ -56,8 +56,13 @@ impl PromptCompiler {
                 .unwrap_or_else(|| self.assets.mode(mode).prompt.clone()),
             _ => self.assets.mode(mode).prompt.clone(),
         };
+        let mut instructions = prompt.replace("{{FAKE_MODEL_NAME}}", fake_model_name);
+        if mode != Mode::Compaction && !self.assets.engineering().is_empty() {
+            instructions.push_str("\n\n");
+            instructions.push_str(self.assets.engineering());
+        }
         Ok(PromptSpec {
-            instructions: prompt.replace("{{FAKE_MODEL_NAME}}", fake_model_name),
+            instructions,
             tools,
         })
     }

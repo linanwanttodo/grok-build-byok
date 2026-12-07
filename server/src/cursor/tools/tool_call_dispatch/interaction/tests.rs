@@ -86,7 +86,16 @@ async fn web_fetch_cached_pages_require_approval_and_preserve_conversation_owner
     ));
     let completion = receiver.recv().await.unwrap().unwrap();
     assert!(!completion.result().is_error);
-    assert!(completion.result().content.ends_with(&original[16384..]));
+    // The cached page body stays inside the untrusted fence, so the model sees
+    // it as data rather than as harness output.
+    assert!(completion
+        .result()
+        .content
+        .contains("[UNTRUSTED web_fetch content"));
+    let content = &completion.result().content;
+    let fence_end = content.find("[END UNTRUSTED web_fetch content").unwrap();
+    let tail = content.find(&original[16384..]).unwrap();
+    assert!(tail < fence_end, "the page body must stay inside the fence");
     assert!(completion
         .result()
         .content

@@ -452,7 +452,7 @@
       "type": "function",
       "function": {
         "name": "Grep",
-        "description": "A search tool built on ripgrep. Results are capped to several thousand output lines for responsiveness; when truncation occurs, the results report \"at least\" counts, but are otherwise accurate.",
+        "description": "A search tool built on ripgrep. Results are capped to several thousand output lines for responsiveness; when truncation occurs, the results report \"at least\" counts, but are otherwise accurate.\n\nIf results are truncated or too broad, narrow the pattern or path instead of dumping more output.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -522,7 +522,7 @@
       "type": "function",
       "function": {
         "name": "Read",
-        "description": "Reads a file from the local filesystem. This tool can also read image files when called with the appropriate path. Formats supported: jpeg/jpg, png, gif, webp.",
+        "description": "Reads a file from the local filesystem. This tool can also read image files when called with the appropriate path. Formats supported: jpeg/jpg, png, gif, webp.\n\nRead a file before editing it. For large files use offset and limit instead of reading everything, and do not re-read a file that has not changed since your last read.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -549,7 +549,7 @@
       "type": "function",
       "function": {
         "name": "ReadLints",
-        "description": "Read and display linter errors from the current workspace. You can provide paths to specific files or directories, or omit the argument to get diagnostics for all files.",
+        "description": "Read and display linter errors from the current workspace. You can provide paths to specific files or directories, or omit the argument to get diagnostics for all files.\n\nRun it on the files you just edited and fix every error you introduced before reporting completion.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -640,7 +640,7 @@
       "type": "function",
       "function": {
         "name": "StrReplace",
-        "description": "Performs exact string replacements in files.",
+        "description": "Performs exact string replacements in an existing file.\n\nRead the file first. Include enough surrounding context in old_string to make it unique, keep edits minimal, and run ReadLints on the file afterwards. Never use it to reformat unrelated code.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -770,7 +770,7 @@
       "type": "function",
       "function": {
         "name": "TodoWrite",
-        "description": "Use this tool to create and manage a structured task list for your current coding session.",
+        "description": "Use this tool to create and manage a structured task list for your current coding session.\n\nCreate the list when a task has more than one distinct step; skip it for a single trivial step. Write one todo per meaningful step, keep exactly one item in_progress, and update statuses as work completes. Updating the list is not progress by itself.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -913,7 +913,7 @@
       "type": "function",
       "function": {
         "name": "Write",
-        "description": "Writes a file to the local filesystem.",
+        "description": "Writes a file to the local filesystem, creating it if needed or overwriting an existing one.\n\nUse it for new files or full rewrites; prefer StrReplace for targeted changes to existing files. Make the smallest change that satisfies the request, match the file's existing style, and run ReadLints on the file afterwards.",
         "parameters": {
           "type": "object",
           "properties": {
