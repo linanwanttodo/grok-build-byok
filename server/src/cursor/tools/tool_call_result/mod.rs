@@ -28,6 +28,10 @@ use crate::{
 
 use super::runtime::now_ms;
 
+/// Hook output is user-authored but can be large; keep it bounded like any
+/// other tool result.
+const MAX_HOOK_CONTEXT_CHARS: usize = 4_000;
+
 pub(crate) use exec::{edit_failure, from_exec};
 pub(crate) use interaction::{complete_web_fetch, complete_web_search, from_interaction};
 pub(crate) use local::{local, project_todo_completion, subagents_disabled, todo_items};
@@ -149,6 +153,44 @@ impl ToolCompletion {
         }
     }
 
+    /// Attaches the hook contexts Cursor produced for this tool call.
+    ///
+    /// Hooks are user scripts the client runs around a tool call; their output
+    /// is part of what the model should see, so it is appended to the bounded
+    /// result and also kept on the wire tool call for the UI.
+    pub(crate) fn apply_hook_contexts(&mut self, contexts: &[pb::HookAdditionalContext]) {
+        if contexts.is_empty() {
+            return;
+        }
+        let mut appended = String::new();
+        for context in contexts {
+            let content = context.content.trim();
+            if content.is_empty() {
+                continue;
+            }
+            let event = context.hook_event_name.trim();
+            let event = if event.is_empty() { "hook" } else { event };
+            let mut content = content.to_string();
+            if content.chars().count() > MAX_HOOK_CONTEXT_CHARS {
+                content = content
+                    .chars()
+                    .take(MAX_HOOK_CONTEXT_CHARS)
+                    .collect::<String>()
+                    + "...";
+            }
+            appended.push_str(&format!(
+                "\n\n<hook_context event=\"{}\">\n{}\n</hook_context>",
+                event.replace('"', ""),
+                content
+            ));
+        }
+        if appended.is_empty() {
+            return;
+        }
+        self.result.content.push_str(&appended);
+        self.tool_call.hook_additional_contexts = contexts.to_vec();
+    }
+
     pub(super) fn from_rendered(
         call: &ToolCall,
         started_at_ms: u64,
@@ -215,6 +257,81 @@ pub(super) fn prost_json(value: &prost_types::Value) -> Value {
                 .collect(),
         ),
         Some(Kind::ListValue(value)) => Value::Array(value.values.iter().map(prost_json).collect()),
+    }
+}
+
+#[cfg(test)]
+mod hook_context_tests {
+    use super::*;
+
+    fn shell_completion() -> ToolCompletion {
+        let call = ToolCall {
+            index: 0,
+            call_id: "call-1".into(),
+            model_call_id: "model-1".into(),
+            name: "Shell".into(),
+            arguments_text: r#"{"command":"cargo test"}"#.into(),
+            arguments: serde_json::json!({"command": "cargo test"}),
+            argument_error: None,
+        };
+        ToolCompletion::new(
+            &call,
+            1,
+            crate::model::ToolResult {
+                call_id: "call-1".into(),
+                content: "test result: ok".into(),
+                is_error: false,
+                image: None,
+            },
+            pb::tool_call::Tool::ShellToolCall(pb::ShellToolCall::default()),
+        )
+    }
+
+    #[test]
+    fn hook_output_reaches_the_model_visible_result() {
+        let mut completion = shell_completion();
+        completion.apply_hook_contexts(&[pb::HookAdditionalContext {
+            hook_event_name: "PostToolUse".into(),
+            content: "lint: 2 warnings in src/lib.rs".into(),
+        }]);
+
+        let content = &completion.result().content;
+        assert!(content.starts_with("test result: ok"), "{content}");
+        assert!(
+            content.contains("<hook_context event=\"PostToolUse\">"),
+            "{content}"
+        );
+        assert!(content.contains("2 warnings"), "{content}");
+        assert_eq!(
+            completion.tool_call().hook_additional_contexts.len(),
+            1,
+            "the wire tool call keeps the hook context for the UI"
+        );
+    }
+
+    #[test]
+    fn empty_hook_output_is_ignored() {
+        let mut completion = shell_completion();
+        completion.apply_hook_contexts(&[pb::HookAdditionalContext {
+            hook_event_name: "PostToolUse".into(),
+            content: "   ".into(),
+        }]);
+        assert_eq!(completion.result().content, "test result: ok");
+        assert!(completion.tool_call().hook_additional_contexts.is_empty());
+    }
+
+    #[test]
+    fn oversized_hook_output_is_bounded() {
+        let mut completion = shell_completion();
+        completion.apply_hook_contexts(&[pb::HookAdditionalContext {
+            hook_event_name: "PostToolUse".into(),
+            content: "x".repeat(10_000),
+        }]);
+        assert!(
+            completion.result().content.len() < 6_000,
+            "hook output must be bounded: {}",
+            completion.result().content.len()
+        );
     }
 }
 

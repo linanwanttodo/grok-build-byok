@@ -57,9 +57,11 @@ pub async fn client_event(
                 let snapshot = snapshot.clone();
                 complete_semble_snapshot(entry, snapshot, wire_result.clone()).await
             }
-            ExecStage::Direct | ExecStage::DynamicMcp(_) | ExecStage::EditWrite(_) => {
-                completed(entry, wire_result.clone())
-            }
+            ExecStage::Direct | ExecStage::DynamicMcp(_) | ExecStage::EditWrite(_) => completed(
+                entry,
+                wire_result.clone(),
+                &message.hook_additional_contexts,
+            ),
         };
     };
     use pb::shell_stream::Event;
@@ -91,7 +93,12 @@ pub async fn client_event(
         Some(Event::Exit(exit)) => {
             let entry = take(message.id, pending).await?;
             let shell = shell_exit_result(message, exit, &entry.stdout, &entry.stderr);
-            finish_shell(entry, pb::exec_client_message::Message::ShellResult(shell)).await?
+            finish_shell(
+                entry,
+                pb::exec_client_message::Message::ShellResult(shell),
+                &message.hook_additional_contexts,
+            )
+            .await?
         }
         Some(Event::Backgrounded(backgrounded)) => {
             let entry = take(message.id, pending).await?;
@@ -111,21 +118,37 @@ pub async fn client_event(
                 &entry.stderr,
                 &entry.context.terminals_folder,
             );
-            completed(entry, pb::exec_client_message::Message::ShellResult(shell))?
+            completed(
+                entry,
+                pb::exec_client_message::Message::ShellResult(shell),
+                &message.hook_additional_contexts,
+            )?
         }
         Some(Event::Rejected(value)) => {
             let shell = pb::ShellResult {
                 result: Some(pb::shell_result::Result::Rejected(value.clone())),
                 ..Default::default()
             };
-            finish_terminal_shell(message.id, pending, shell).await?
+            finish_terminal_shell(
+                message.id,
+                pending,
+                shell,
+                &message.hook_additional_contexts,
+            )
+            .await?
         }
         Some(Event::PermissionDenied(value)) => {
             let shell = pb::ShellResult {
                 result: Some(pb::shell_result::Result::PermissionDenied(value.clone())),
                 ..Default::default()
             };
-            finish_terminal_shell(message.id, pending, shell).await?
+            finish_terminal_shell(
+                message.id,
+                pending,
+                shell,
+                &message.hook_additional_contexts,
+            )
+            .await?
         }
         Some(Event::SandboxUnsupported(value)) => {
             let shell = pb::ShellResult {
@@ -136,7 +159,13 @@ pub async fn client_event(
                 })),
                 ..Default::default()
             };
-            finish_terminal_shell(message.id, pending, shell).await?
+            finish_terminal_shell(
+                message.id,
+                pending,
+                shell,
+                &message.hook_additional_contexts,
+            )
+            .await?
         }
         None => ClientExecEvent::Pending,
     };
@@ -273,21 +302,28 @@ async fn finish_terminal_shell(
     id: u32,
     pending: &CursorToolRuntime,
     shell: pb::ShellResult,
+    hook_contexts: &[pb::HookAdditionalContext],
 ) -> Result<ClientExecEvent> {
     let entry = take(id, pending).await?;
-    finish_shell(entry, pb::exec_client_message::Message::ShellResult(shell)).await
+    finish_shell(
+        entry,
+        pb::exec_client_message::Message::ShellResult(shell),
+        hook_contexts,
+    )
+    .await
 }
 
 async fn finish_shell(
     entry: PendingExec,
     wire_result: pb::exec_client_message::Message,
+    hook_contexts: &[pb::HookAdditionalContext],
 ) -> Result<ClientExecEvent> {
     match &entry.stage {
         ExecStage::SembleSnapshot(snapshot) => {
             let snapshot = snapshot.clone();
             complete_semble_snapshot(entry, snapshot, wire_result).await
         }
-        _ => completed(entry, wire_result),
+        _ => completed(entry, wire_result, hook_contexts),
     }
 }
 
@@ -406,14 +442,16 @@ async fn take(id: u32, pending: &CursorToolRuntime) -> Result<PendingExec> {
 fn completed(
     pending: PendingExec,
     result: pb::exec_client_message::Message,
+    hook_contexts: &[pb::HookAdditionalContext],
 ) -> Result<ClientExecEvent> {
     let call = pending.call.clone();
-    let completion = match result::from_exec(pending, &result) {
+    let mut completion = match result::from_exec(pending, &result) {
         Ok(completion) => completion,
         Err(Error::Protocol(message)) => compat::failure_with_message(&call, message),
         Err(Error::Json(error)) => compat::failure_with_message(&call, error.to_string()),
         Err(error) => return Err(error),
     };
+    completion.apply_hook_contexts(hook_contexts);
     Ok(ClientExecEvent::Completed(Box::new(completion)))
 }
 
