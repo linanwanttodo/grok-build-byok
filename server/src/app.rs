@@ -106,7 +106,6 @@ impl App {
             clients.clone(),
             config.manage_cursor,
         )?;
-        control.set_transport_registry(registry.clone());
         if let Some(hub) = diagnostics {
             #[cfg(not(test))]
             DiagnosticsHub::install_global(hub.clone());
@@ -161,10 +160,6 @@ impl App {
 
     pub fn control(&self) -> ControlService {
         self.control.clone()
-    }
-
-    pub fn mobile_listen_addr(&self) -> SocketAddr {
-        self.config.mobile_listen_addr
     }
 
     pub fn router(&self) -> axum::Router {

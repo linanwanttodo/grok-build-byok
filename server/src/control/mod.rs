@@ -1,18 +1,14 @@
 //! Exposes the local control API.
-mod acp;
 mod aliases;
 mod app_api;
 mod calls;
 mod diagnostics;
-mod grok;
 mod harness;
-mod mobile;
 mod models;
 mod overview;
 mod plugins;
 mod redact;
 mod service;
-mod sessions;
 mod settings;
 
 use axum::{
@@ -28,7 +24,6 @@ use tower_http::{
 };
 use url::{Host, Url};
 
-pub use mobile::{router as mobile_router, set_advertised_port as set_mobile_advertised_port};
 pub use service::{
     CallDetail, CallSummary, ControlService, DiscoveredModels, ModelConnectivityResult,
     ModelDiscoveryInput, ObservabilitySettings,
@@ -156,24 +151,6 @@ pub fn api_router(service: ControlService) -> Router {
         )
         .route("/__byok-api__/api/llm-calls", get(calls::list))
         .route("/__byok-api__/api/llm-calls/{call_id}", get(calls::detail))
-        .route("/__byok-api__/api/mobile/pairing-info", get(mobile::api_pairing_info))
-        .route(
-            "/__byok-api__/api/mobile/pairing-info",
-            post(mobile::api_regenerate_pairing),
-        )
-        .route("/__byok-api__/api/sessions", get(sessions::list))
-        .route(
-            "/__byok-api__/api/sessions/{id}",
-            axum::routing::delete(sessions::remove),
-        )
-        .route(
-            "/__byok-api__/api/acp/agents",
-            get(acp::api::list_agents).post(acp::api::save_agent),
-        )
-        .route(
-            "/__byok-api__/api/acp/agents/{id}",
-            axum::routing::delete(acp::api::delete_agent),
-        )
         .route(
             "/__byok-api__/api/redact",
             get(redact::get).put(redact::update),

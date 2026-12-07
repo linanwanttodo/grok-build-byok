@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     cursor::{
         conversation::TransportCommand,
-        live::{server_message_events, LiveHub},
         protocol::{connect, proto::agent::v1 as pb},
         services::observability::CursorTraceRecorder,
     },
@@ -35,7 +34,6 @@ pub struct TransportHandle {
     request_id: String,
     commands: mpsc::Sender<TransportCommand>,
     output: Arc<OutputHub>,
-    live: LiveHub,
     conversation_id: Arc<OnceLock<String>>,
     parent: Arc<OnceLock<TransportParent>>,
     last_activity_ms: Arc<AtomicI64>,
@@ -51,14 +49,12 @@ impl TransportHandle {
         request_id: String,
         commands: mpsc::Sender<TransportCommand>,
         output: Arc<OutputHub>,
-        live: LiveHub,
         trace: CursorTraceRecorder,
     ) -> Self {
         Self {
             request_id,
             commands,
             output,
-            live,
             conversation_id: Arc::new(OnceLock::new()),
             parent: Arc::new(OnceLock::new()),
             last_activity_ms: Arc::new(AtomicI64::new(now_ms())),
@@ -196,11 +192,6 @@ impl TransportHandle {
 
     pub fn emit(&self, message: &pb::AgentServerMessage) -> Result<()> {
         if self.emit_frame(connect::encode_message(message)?) {
-            if let Some(conversation_id) = self.conversation_id() {
-                for event in server_message_events(conversation_id, message) {
-                    self.live.publish(event);
-                }
-            }
             Ok(())
         } else {
             Err(Error::RunNotFound(self.request_id.clone()))
@@ -289,31 +280,27 @@ mod tests {
         TransportHandle,
         mpsc::Receiver<TransportCommand>,
         tempfile::TempDir,
-        LiveHub,
     ) {
         let directory = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", directory.path().join("handle.db").display());
         let store = Store::connect(&url).await.unwrap();
         let trace = CursorTraceService::new(store).recorder("request");
         let (sender, receiver) = mpsc::channel(8);
-        let live = LiveHub::default();
         (
             TransportHandle::new(
                 "request".into(),
                 sender,
                 Arc::new(OutputHub::default()),
-                live.clone(),
                 trace,
             ),
             receiver,
             directory,
-            live,
         )
     }
 
     #[tokio::test]
     async fn reconnect_cancels_pending_disconnect() {
-        let (handle, mut commands, _directory, _live) = test_handle().await;
+        let (handle, mut commands, _directory) = test_handle().await;
         handle.schedule_disconnect(Duration::from_millis(30));
         let _subscriber = handle.subscribe();
         assert!(
@@ -326,7 +313,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_stream_drop_after_reconnect_does_not_disconnect() {
-        let (handle, mut commands, _directory, _live) = test_handle().await;
+        let (handle, mut commands, _directory) = test_handle().await;
         let _subscriber = handle.subscribe();
         // The replacement stream subscribed first; the old body's Drop runs
         // later and must not cancel the live Run.
@@ -341,37 +328,11 @@ mod tests {
 
     #[tokio::test]
     async fn grace_expiry_disconnects_without_reconnect() {
-        let (handle, mut commands, _directory, _live) = test_handle().await;
+        let (handle, mut commands, _directory) = test_handle().await;
         handle.schedule_disconnect(Duration::from_millis(20));
         let command = tokio::time::timeout(Duration::from_millis(200), commands.recv())
             .await
             .expect("disconnect should arrive");
         assert!(matches!(command, Some(TransportCommand::Disconnect)));
-    }
-
-    #[tokio::test]
-    async fn emit_publishes_live_events_after_the_conversation_is_known() {
-        let (handle, _commands, _directory, live) = test_handle().await;
-        let mut events = live.subscribe();
-        let message = crate::cursor::protocol::events::user_message_appended(pb::UserMessage {
-            text: "hello".into(),
-            message_id: "message-1".into(),
-            ..Default::default()
-        });
-        handle.emit(&message).unwrap();
-        assert!(events.try_recv().is_err());
-
-        handle.set_conversation_id("conversation").unwrap();
-        let before = handle.last_activity_ms();
-        handle.emit(&message).unwrap();
-        assert!(handle.last_activity_ms() >= before);
-        assert_eq!(
-            events.try_recv().unwrap(),
-            crate::cursor::LiveEvent::UserMessage {
-                conversation_id: "conversation".into(),
-                text: "hello".into(),
-                message_id: "message-1".into(),
-            }
-        );
     }
 }

@@ -1,8 +1,6 @@
 //! Defines commands accepted by a Conversation runtime.
 
-use tokio::sync::oneshot;
-
-use crate::{cursor::protocol::proto::agent::v1 as pb, Error, Result};
+use crate::{cursor::protocol::proto::agent::v1 as pb, Error};
 
 #[derive(Debug)]
 pub enum RunFinish {
@@ -22,11 +20,6 @@ pub enum TransportCommand {
     Append {
         seqno: i64,
         message: Box<pb::AgentClientMessage>,
-    },
-    InjectUserMessage {
-        text: String,
-        message_id: String,
-        reply: oneshot::Sender<Result<()>>,
     },
     RunFinished {
         generation: u64,

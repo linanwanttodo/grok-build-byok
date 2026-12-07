@@ -969,7 +969,7 @@ impl ConversationOutput {
                 )
                 .await;
             if !matches!(result, CommandResult::Applied) {
-                tracing::warn!(?result, "手机端注入消息未能投递");
+                tracing::warn!(?result, "注入消息未能投递");
             }
         });
         Ok(())

@@ -6,21 +6,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use tokio::sync::{mpsc, oneshot, Mutex, Notify};
+use tokio::sync::{mpsc, Mutex, Notify};
 
 use crate::{
     cursor::{
-        live::{LiveEvent, LiveHub},
-        prompting::PromptCompiler,
-        tools::subagent_models::SubagentModelRegistry,
+        prompting::PromptCompiler, tools::subagent_models::SubagentModelRegistry,
         transport::TransportHandle,
     },
     model::{ConversationId, RunId},
     provider::Provider,
-    run::{CommandResult, RunHandle, RunPhase},
+    run::{CommandResult, RunHandle},
     search::WebCache,
     store::Store,
-    Error, Result,
 };
 
 use super::{CompiledMessages, MessageDelivery, PendingMessages, TransportCommand};
@@ -57,7 +54,6 @@ struct RegistryInner {
     current: Mutex<HashMap<ConversationId, ActiveRun>>,
     pending: Mutex<HashMap<ConversationId, PendingMessages>>,
     changed: Notify,
-    live: LiveHub,
     pub dependencies: ConversationDependencies,
 }
 
@@ -76,14 +72,12 @@ impl ConversationRegistry {
         compiler: PromptCompiler,
         web_cache: WebCache,
         local_rules_dir: Option<std::path::PathBuf>,
-        live: LiveHub,
     ) -> Self {
         Self {
             inner: Arc::new(RegistryInner {
                 current: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
                 changed: Notify::new(),
-                live,
                 dependencies: ConversationDependencies {
                     store,
                     provider,
@@ -128,17 +122,12 @@ impl ConversationRegistry {
         if let Some(previous) = previous.filter(|previous| previous.run_id != run_id) {
             previous.handle.cancel();
         }
-        self.inner.live.publish(LiveEvent::RunStatus {
-            conversation_id: conversation_id.as_str().into(),
-            status: "active",
-        });
     }
 
     pub async fn active(&self) -> Vec<ActiveConversation> {
         let current = self.inner.current.lock().await;
         let mut active = current
             .iter()
-            // 子代理有独立的 conversationId 和 transport，不能出现在手机的活动会话列表里。
             .filter(|(_, run)| run.transport.parent().is_none())
             .map(|(conversation_id, run)| ActiveConversation {
                 conversation_id: conversation_id.as_str().into(),
@@ -150,47 +139,6 @@ impl ConversationRegistry {
             .collect::<Vec<_>>();
         active.sort_by_key(|run| std::cmp::Reverse(run.last_activity_ms));
         active
-    }
-
-    pub async fn send_user_message(&self, conversation_id: &str, text: &str) -> Result<String> {
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(Error::Protocol("Cursor user message text is empty".into()));
-        }
-        let conversation_id = ConversationId::new(conversation_id);
-        let active = self
-            .inner
-            .current
-            .lock()
-            .await
-            .get(&conversation_id)
-            .cloned()
-            .ok_or_else(|| {
-                Error::Protocol(format!(
-                    "Cursor conversation {} is not active",
-                    conversation_id.as_str()
-                ))
-            })?;
-        if active.handle.phase() != RunPhase::Running {
-            return Err(Error::Protocol(format!(
-                "Cursor run {} has ended and cannot accept messages",
-                active.run_id.as_str()
-            )));
-        }
-        let message_id = format!("mobile:{}", uuid::Uuid::new_v4().simple());
-        let (reply, response) = oneshot::channel();
-        active
-            .transport
-            .command(TransportCommand::InjectUserMessage {
-                text: text.into(),
-                message_id: message_id.clone(),
-                reply,
-            })
-            .await?;
-        response.await.map_err(|_| {
-            Error::Protocol("Cursor conversation stopped accepting user messages".into())
-        })??;
-        Ok(message_id)
     }
 
     pub async fn deliver(
@@ -261,10 +209,6 @@ impl ConversationRegistry {
         {
             current.remove(conversation_id);
             self.inner.changed.notify_waiters();
-            self.inner.live.publish(LiveEvent::RunStatus {
-                conversation_id: conversation_id.as_str().into(),
-                status: "ended",
-            });
         }
     }
 

@@ -275,38 +275,6 @@ pub fn run() -> ExitCode {
             let shutdown = CancellationToken::new();
             let server_shutdown = shutdown.clone();
             let app_handle = app.handle().clone();
-            // 手机配对网关：独立 LAN 监听器，仅暴露 mobile 路由（token 鉴权）。
-            let mobile_control = server.control();
-            let mobile_addr = server.mobile_listen_addr();
-            tauri::async_runtime::spawn(async move {
-                match tokio::net::TcpListener::bind(mobile_addr).await {
-                    Ok(listener) => {
-                        let mobile_address = listener.local_addr().ok();
-                        if let Some(mobile_address) = mobile_address {
-                            cursor_server::control::set_mobile_advertised_port(
-                                mobile_address.port(),
-                            );
-                        }
-                        tracing::info!(
-                            address = %mobile_address
-                                .map(|address| address.to_string())
-                                .unwrap_or_default(),
-                            "mobile pairing gateway listening"
-                        );
-                        if let Err(error) = axum::serve(
-                            listener,
-                            cursor_server::control::mobile_router(mobile_control),
-                        )
-                        .await
-                        {
-                            tracing::error!(%error, "mobile gateway stopped unexpectedly");
-                        }
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, "mobile gateway bind failed")
-                    }
-                }
-            });
             let task = tauri::async_runtime::spawn(async move {
                 let result = server.serve_on(listener, server_shutdown).await;
                 if let Err(error) = &result {

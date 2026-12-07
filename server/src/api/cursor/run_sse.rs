@@ -313,7 +313,6 @@ mod tests {
                 "request".into(),
                 sender,
                 std::sync::Arc::new(crate::cursor::transport::OutputHub::default()),
-                crate::cursor::LiveHub::default(),
                 trace,
             ),
             receiver,

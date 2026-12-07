@@ -15,7 +15,6 @@ pub mod provider;
 pub mod redact;
 pub mod run;
 pub mod search;
-pub mod sessions;
 pub mod store;
 
 pub use app::App;

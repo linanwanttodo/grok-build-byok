@@ -424,66 +424,10 @@ export interface AliasInput {
   targets: string[];
 }
 
-export interface AcpAgent {
-  id: string;
-  label: string;
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-  source: string;
-  available: boolean;
-  custom: boolean;
-}
-
-export interface AcpAgents {
-  agents: AcpAgent[];
-}
-
-export interface AcpAgentInput {
-  id: string;
-  label: string;
-  command: string;
-  args: string[];
-}
-
 export interface RedactState {
   enabled: boolean;
   total: number;
   by_kind: Record<string, number>;
-}
-
-export interface SessionMessage {
-  role: string;
-  content: string;
-}
-
-export interface SessionAgent {
-  kind: string;
-  label: string;
-  iconKey: string;
-  category: string;
-}
-
-export interface SessionView {
-  id: string;
-  title: string;
-  agent: SessionAgent;
-  updatedAtMs: number;
-  source: string;
-  path: string;
-  readOnly: boolean;
-  messages: SessionMessage[];
-}
-
-export interface SessionGroup {
-  agent: SessionAgent;
-  count: number;
-  updatedAtMs: number;
-}
-
-export interface SessionList {
-  sessions: SessionView[];
-  groups: SessionGroup[];
 }
 
 export type AutoModelTier = "fast" | "balanced" | "reasoning";
@@ -737,13 +681,8 @@ export const api = {
   updateAlias: (id: string, input: AliasInput) => request<Alias>(`/aliases/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
   deleteAlias: (id: string) => request<void>(`/aliases/${encodeURIComponent(id)}`, { method: "DELETE" }),
   reorderAliasTargets: (id: string, targets: string[]) => request<Alias>(`/aliases/${encodeURIComponent(id)}/targets`, { method: "PUT", body: JSON.stringify({ targets }) }),
-  acpAgents: () => request<AcpAgents>("/acp/agents"),
-  saveAcpAgent: (agent: AcpAgentInput) => request<AcpAgents>("/acp/agents", { method: "POST", body: JSON.stringify(agent) }),
-  deleteAcpAgent: (id: string) => request<AcpAgents>(`/acp/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   redactSettings: () => request<RedactState>("/redact"),
   setRedactEnabled: (enabled: boolean) => request<RedactState>("/redact", { method: "PUT", body: JSON.stringify({ enabled }) }),
-  sessions: (days?: number) => request<SessionList>(`/sessions${days ? `?days=${days}` : ""}`),
-  deleteSession: (id: string) => request<void>(`/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   autoRoutingSettings: () => request<AutoRoutingSettings>("/models/auto-routing"),
   setAutoRoutingSettings: (settings: AutoRoutingSettings) => request<AutoRoutingSettings>("/models/auto-routing", { method: "PUT", body: JSON.stringify(settings) }),
   defaultModel: () => request<string | null>("/models/default"),

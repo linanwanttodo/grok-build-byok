@@ -19,10 +19,6 @@ const APP_API_SETTINGS_KEY: &str = "app_api";
 const COMPACTION_SETTINGS_KEY: &str = "conversation_compaction";
 pub(crate) const DEFAULT_MODEL_KEY: &str = "default_model";
 const CURSOR_VERSION_KEY: &str = "cursor_version";
-const MOBILE_PAIRING_TOKEN_KEY: &str = "mobile_pairing_token";
-const MOBILE_SESSIONS_KEY: &str = "mobile_sessions";
-const ACP_AGENT_COMMAND_KEY: &str = "acp_agent_command";
-const ACP_CUSTOM_AGENTS_KEY: &str = "acp_custom_agents";
 const REDACT_ENABLED_KEY: &str = "redact_enabled";
 const STATSIG_CACHE_KEY: &str = "statsig_cache";
 const AUTO_ROUTING_KEY: &str = "auto_routing";
@@ -474,71 +470,6 @@ impl Store {
         Ok(())
     }
 
-    /// LAN pairing token for the mobile companion app. Generated on first
-    /// request and shown in the desktop UI so the phone can authenticate.
-    pub async fn mobile_pairing_token(&self) -> Result<Option<String>> {
-        let value = sqlx::query_scalar::<_, String>(
-            "SELECT value_json FROM service_settings WHERE setting_key = ?",
-        )
-        .bind(MOBILE_PAIRING_TOKEN_KEY)
-        .fetch_optional(&self.pool)
-        .await?;
-        value
-            .map(|value| serde_json::from_str::<Option<String>>(&value).map_err(Into::into))
-            .unwrap_or(Ok(None))
-    }
-
-    /// 用于启动 ACP Agent 子进程的 shell 命令；为空表示 ACP 遥控未配置。
-    pub async fn acp_agent_command(&self) -> Result<Option<String>> {
-        let value = sqlx::query_scalar::<_, String>(
-            "SELECT value_json FROM service_settings WHERE setting_key = ?",
-        )
-        .bind(ACP_AGENT_COMMAND_KEY)
-        .fetch_optional(&self.pool)
-        .await?;
-        value
-            .map(|value| serde_json::from_str::<Option<String>>(&value).map_err(Into::into))
-            .unwrap_or(Ok(None))
-    }
-
-    pub async fn set_acp_agent_command(&self, command: Option<&str>) -> Result<()> {
-        let command = command.map(str::trim).filter(|value| !value.is_empty());
-        let value_json = serde_json::to_string(&command)?;
-        let _write = self.writes.lock().await;
-        sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
-            .bind(ACP_AGENT_COMMAND_KEY)
-            .bind(value_json)
-            .bind(now_ms())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
-    /// 用户手动添加的 ACP Agent，以 JSON 数组保存。
-    pub async fn acp_custom_agents(&self) -> Result<Option<String>> {
-        let value = sqlx::query_scalar::<_, String>(
-            "SELECT value_json FROM service_settings WHERE setting_key = ?",
-        )
-        .bind(ACP_CUSTOM_AGENTS_KEY)
-        .fetch_optional(&self.pool)
-        .await?;
-        value
-            .map(|value| serde_json::from_str::<Option<String>>(&value).map_err(Into::into))
-            .unwrap_or(Ok(None))
-    }
-
-    pub async fn set_acp_custom_agents(&self, agents: &str) -> Result<()> {
-        let value_json = serde_json::to_string(&agents)?;
-        let _write = self.writes.lock().await;
-        sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
-            .bind(ACP_CUSTOM_AGENTS_KEY)
-            .bind(value_json)
-            .bind(now_ms())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
     /// 是否对发往模型厂商的请求做脱敏；默认开启。
     pub async fn redact_enabled(&self) -> Result<bool> {
         let value = sqlx::query_scalar::<_, String>(
@@ -583,44 +514,6 @@ impl Store {
         let _write = self.writes.lock().await;
         sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
             .bind(STATSIG_CACHE_KEY)
-            .bind(value_json)
-            .bind(now_ms())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn set_mobile_pairing_token(&self, token: &str) -> Result<()> {
-        let value_json = serde_json::to_string(&token)?;
-        let _write = self.writes.lock().await;
-        sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
-            .bind(MOBILE_PAIRING_TOKEN_KEY)
-            .bind(value_json)
-            .bind(now_ms())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
-    /// 手机端会话（标题、Agent、消息历史），以 JSON 数组保存；桌面端是唯一
-    /// 事实来源，手机重装后仍能恢复。
-    pub async fn mobile_sessions(&self) -> Result<Option<String>> {
-        let value = sqlx::query_scalar::<_, String>(
-            "SELECT value_json FROM service_settings WHERE setting_key = ?",
-        )
-        .bind(MOBILE_SESSIONS_KEY)
-        .fetch_optional(&self.pool)
-        .await?;
-        value
-            .map(|value| serde_json::from_str::<Option<String>>(&value).map_err(Into::into))
-            .unwrap_or(Ok(None))
-    }
-
-    pub async fn set_mobile_sessions(&self, sessions: &str) -> Result<()> {
-        let value_json = serde_json::to_string(&sessions)?;
-        let _write = self.writes.lock().await;
-        sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
-            .bind(MOBILE_SESSIONS_KEY)
             .bind(value_json)
             .bind(now_ms())
             .execute(&self.pool)

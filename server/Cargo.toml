@@ -10,7 +10,7 @@ name = "cursor_server"
 
 [dependencies]
 async-stream = "0.3"
-axum = { version = "0.8", features = ["ws"] }
+axum = "0.8"
 base64 = "0.22"
 bytes = "1"
 chrono = "0.4"
@@ -22,7 +22,6 @@ eventsource-stream = "0.2"
 futures-util = "0.3"
 hex = "0.4"
 hudsucker = { version = "0.25", features = ["http2"] }
-if-addrs = "0.13"
 hyper-util = { version = "0.1", features = ["http2", "server", "server-auto", "service", "tokio"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 include_dir = "0.7"
@@ -39,7 +38,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
 semble-core = { path = "../crates/semble-core" }
-sha1 = "0.10"
 sha2 = "0.10"
 similar = "2"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
@@ -64,10 +62,10 @@ protoc-bin-vendored = "3"
 
 [dev-dependencies]
 tempfile = "3"
-tokio-tungstenite = "0.26"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+sha1 = "0.10"
 system-configuration = "0.7"

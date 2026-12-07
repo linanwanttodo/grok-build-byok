@@ -64,7 +64,6 @@ pub struct ProviderConfig {
 #[derive(Clone)]
 pub struct Config {
     pub listen_addr: SocketAddr,
-    pub mobile_listen_addr: SocketAddr,
     pub database_url: String,
     pub provider_request_timeout: Duration,
     pub provider_stream_idle_timeout: Duration,
@@ -119,15 +118,8 @@ impl Config {
             (None, Some(proxy)) => Some(ConsoleSource::Proxy(proxy)),
             (None, None) => None,
         };
-        let mobile_listen_addr = env::var("CURSOR_MOBILE_LISTEN_ADDR")
-            .unwrap_or_else(|_| "0.0.0.0:13294".into())
-            .parse()
-            .map_err(|error| {
-                Error::Config(format!("invalid CURSOR_MOBILE_LISTEN_ADDR: {error}"))
-            })?;
         Ok(Self {
             listen_addr,
-            mobile_listen_addr,
             database_url: database_url_from_env()?,
             provider_request_timeout: request_timeout,
             provider_stream_idle_timeout: DEFAULT_PROVIDER_STREAM_IDLE_TIMEOUT,
@@ -143,9 +135,6 @@ impl Config {
             listen_addr: "127.0.0.1:0"
                 .parse()
                 .expect("desktop listen address is static"),
-            mobile_listen_addr: "0.0.0.0:13294"
-                .parse()
-                .expect("mobile listen address is static"),
             database_url: default_database_url()?,
             provider_request_timeout: DEFAULT_PROVIDER_REQUEST_TIMEOUT,
             provider_stream_idle_timeout: DEFAULT_PROVIDER_STREAM_IDLE_TIMEOUT,

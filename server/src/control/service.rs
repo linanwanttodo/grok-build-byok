@@ -1,7 +1,7 @@
 //! Implements control API routing and shared state.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -13,7 +13,6 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
-    cursor::TransportRegistry,
     diagnostics::DiagnosticsHub,
     local_app::CursorHarness,
     model::{
@@ -46,7 +45,6 @@ pub struct ControlService {
     /// Attached after construction so existing constructor call sites keep
     /// compiling and diagnostics stay optional.
     diagnostics: Arc<std::sync::OnceLock<Arc<DiagnosticsHub>>>,
-    transport_registry: Arc<OnceLock<TransportRegistry>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -142,17 +140,7 @@ impl ControlService {
             clients,
             model_tests: Arc::new(Mutex::new(BTreeMap::new())),
             diagnostics: Arc::new(std::sync::OnceLock::new()),
-            transport_registry: Arc::new(OnceLock::new()),
         })
-    }
-
-    /// Attaches the Cursor transport registry used by the mobile gateway.
-    pub(crate) fn set_transport_registry(&self, registry: TransportRegistry) {
-        let _ = self.transport_registry.set(registry);
-    }
-
-    pub(crate) fn transport_registry(&self) -> Option<&TransportRegistry> {
-        self.transport_registry.get()
     }
 
     /// Attaches the process-wide diagnostics hub after construction.
@@ -173,53 +161,6 @@ impl ControlService {
     /// Read access to the persistence layer for sibling control modules.
     pub(crate) fn store(&self) -> &Store {
         &self.store
-    }
-
-    /// 手机端简单对话：把角色/文本历史转成 provider 调用并返回流式事件。
-    pub fn chat_stream(
-        &self,
-        model_hash: &str,
-        messages: &[(String, String)],
-        cancellation: CancellationToken,
-    ) -> crate::provider::ProviderStream {
-        let id = format!("mobile-chat:{}", uuid::Uuid::new_v4());
-        let history = messages
-            .iter()
-            .map(|(role, text)| ProjectedMessage {
-                message_id: uuid::Uuid::new_v4().to_string(),
-                role: if role == "assistant" {
-                    Role::Assistant
-                } else {
-                    Role::User
-                },
-                content: if role == "assistant" {
-                    ProjectedContent::Assistant {
-                        text: text.clone(),
-                        thinking: String::new(),
-                        replay_state: None,
-                        calls: Vec::new(),
-                    }
-                } else {
-                    ProjectedContent::Parts(vec![ContentPart::Text { text: text.clone() }])
-                },
-            })
-            .collect();
-        let invocation = ModelInvocation {
-            call_id: id.clone(),
-            run_id: id.clone(),
-            conversation_id: id,
-            prompt_cache_enabled: false,
-            provider_call_index: 0,
-            request: ModelRequest {
-                prompt: PromptSpec {
-                    instructions: String::new(),
-                    tools: Vec::new(),
-                },
-                model: ModelSpec::new(model_hash),
-                history,
-            },
-        };
-        self.provider.stream(invocation, cancellation)
     }
 
     pub async fn plugins(&self) -> Vec<PluginDescriptor> {
