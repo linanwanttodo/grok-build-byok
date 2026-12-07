@@ -174,7 +174,7 @@ agent-control/
 │   │   ├── model/     # 聚合领域模型
 │   │   ├── store/     # SQLite Repository
 │   │   ├── control/   # 管理面 API
-│   │   ├── harness/   # Cursor 本地集成
+│   │   ├── local_app/ # Cursor 本地集成
 │   │   └── search/    # Web 与 Semble 搜索接入
 │   ├── prompt/
 │   └── migrations/

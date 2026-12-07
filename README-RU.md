@@ -174,7 +174,7 @@ cursor-byok/
 │   │   ├── model/     # агрегированная доменная модель
 │   │   ├── store/     # репозитории на SQLite
 │   │   ├── control/   # API панели управления
-│   │   ├── harness/   # локальная интеграция с Cursor
+│   │   ├── local_app/ # локальная интеграция с Cursor
 │   │   └── search/    # подключение веб-поиска и поиска Semble
 │   ├── prompt/
 │   └── migrations/
