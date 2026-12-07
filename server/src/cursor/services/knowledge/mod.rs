@@ -16,7 +16,7 @@ use prost::Message;
 
 use crate::{api::cursor::proxy, config, cursor::protocol::connect, Result};
 
-pub(crate) use store::{RuleRecord, RuleStore};
+pub use store::{RuleRecord, RuleStore, LOCAL_ID_PREFIX};
 
 #[derive(Clone, PartialEq, Message)]
 pub(crate) struct KnowledgeBaseAddRequest {

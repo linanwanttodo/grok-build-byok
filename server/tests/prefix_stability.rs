@@ -140,7 +140,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             .as_path(),
     )
     .unwrap();
-    assert_eq!(assets.mode(Mode::Agent).tools.len(), 26);
+    assert_eq!(assets.mode(Mode::Agent).tools.len(), 27);
     assert_eq!(
         assets
             .mode(Mode::Agent)
@@ -175,6 +175,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "create-agent",
             "send-message-to-agent",
             "AWAIT",
+            "RuleWrite",
         ]
     );
     assert_mode(
@@ -200,8 +201,9 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleFindRelated",
             "CreateGoal",
             "UpdateGoal",
+            "RuleWrite",
         ],
-        "4ecab3ad33d148710f8d00c507bc53e6b66bac86946fa7b2317eacb8c3c8d589",
+        "2de607f33ef70cccab3bf1a09b52895d7cc0b05ae576c2ff2a965abea77d08fe",
     );
     assert_mode(
         &assets,
@@ -224,8 +226,9 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleFindRelated",
             "CreateGoal",
             "UpdateGoal",
+            "RuleWrite",
         ],
-        "38cd2b9c76204bcedc3de3923edb33efa6781a4523f782649c5afccc8308a68d",
+        "96256262d032846de9e85e076d021b80afb994a1040dc41aa992048e76a7f3e3",
     );
     assert_mode(
         &assets,
@@ -250,8 +253,9 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "SembleFindRelated",
             "CreateGoal",
             "UpdateGoal",
+            "RuleWrite",
         ],
-        "4ecab3ad33d148710f8d00c507bc53e6b66bac86946fa7b2317eacb8c3c8d589",
+        "2de607f33ef70cccab3bf1a09b52895d7cc0b05ae576c2ff2a965abea77d08fe",
     );
     assert_mode(
         &assets,
@@ -281,8 +285,9 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "create-agent",
             "send-message-to-agent",
             "AWAIT",
+            "RuleWrite",
         ],
-        "6016359c2d467dc4e5d6d62e1bccdbfe6c2f31cd6ebbb6e2269f3c145e991e03",
+        "b90a3719adf0caffada36b56a558fbfe0b1654d1d5abb536377253ab2739beea",
     );
     assert_mode(
         &assets,
@@ -308,8 +313,9 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
             "CallMcpTool",
             "SembleSearch",
             "SembleFindRelated",
+            "RuleWrite",
         ],
-        "38c912993ed0ce2a5d9b90ecae2886a55839b9e025e8d054cf44c36e924bf6f6",
+        "61858065bb6a60323269ebae122cb1aff880cc27bc1459c33c3153b8516ebe09",
     );
     assert_mode(
         &assets,
@@ -319,7 +325,7 @@ fn every_prompt_mode_loads_the_captured_tool_set() {
     );
     assert_eq!(
         schema_digest(&assets.mode(Mode::Agent).tools),
-        "d8f19ea594af53563e6ebecf80482946ecf277b7e8318ade68e64f9b38eec0bc"
+        "d814ec37e7e2451217517f973020c1c972c9fae6efa7cbe6ba06ad90c11830f3"
     );
     let task = assets
         .mode(Mode::Agent)
@@ -598,6 +604,7 @@ fn subagent_uses_the_agent_prompt_and_only_the_captured_tool_delta() {
             "CallMcpTool",
             "SembleSearch",
             "SembleFindRelated",
+            "RuleWrite",
         ]
     );
     assert!(!request.tools.iter().any(|tool| tool.name == "Task"));

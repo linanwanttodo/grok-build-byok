@@ -57,6 +57,8 @@ pub(crate) struct SembleSnapshot {
 pub struct ExecContext {
     pub conversation_id: String,
     pub root_conversation_id: String,
+    /// Directory holding the local user rules; the RuleWrite tool writes there.
+    pub local_rules_dir: Option<std::path::PathBuf>,
     pub default_subagent_model: String,
     pub subagent_overrides: Vec<(SubagentKind, SubagentModel)>,
     pub subagent_models: SubagentModelRegistry,

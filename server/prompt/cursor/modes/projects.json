@@ -25,6 +25,7 @@
     "UpdateGoal",
     "create-agent",
     "send-message-to-agent",
-    "AWAIT"
+    "AWAIT",
+    "RuleWrite"
   ]
 }

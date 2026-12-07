@@ -975,6 +975,59 @@
       }
     },
     {
+      "type": "function",
+      "function": {
+        "name": "RuleWrite",
+        "description": "Save, list, or remove a Cursor user rule. Rules are the durable memory of this workspace: a saved rule is injected into later turns like a rule the user wrote by hand.\n\nActions:\n- save: store a rule. Requires title and content. Scope always loads it every turn, glob loads it when the turn touches a matching path (pass globs), on_demand lists it with a description so you can read the file when it matches, manual only applies when the user attaches it.\n- list: show the stored rules with their ids.\n- delete: remove a rule by id.\n\nSave a rule when the user states a lasting preference, a project convention, or a command to use. Do not save secrets, credentials, or task state that only matters today. Saving the same title again updates that rule.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "description": "save, list, or delete.",
+              "type": "string",
+              "enum": [
+                "save",
+                "list",
+                "delete"
+              ]
+            },
+            "scope": {
+              "description": "How the rule applies: always, glob, on_demand, or manual.",
+              "type": "string",
+              "enum": [
+                "always",
+                "glob",
+                "on_demand",
+                "manual"
+              ]
+            },
+            "title": {
+              "description": "A short name for the rule.",
+              "type": "string"
+            },
+            "content": {
+              "description": "The rule text.",
+              "type": "string"
+            },
+            "globs": {
+              "description": "Path patterns that trigger a glob-scoped rule, for example \"src/**/*.ts\".",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "id": {
+              "description": "The id of the rule to delete.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        }
+      }
+    },
+    {
       "function": {
         "description": "Create an autonomous background agent that runs independently and reports back when done.\n\nUse this to delegate self-contained units of work that can run in parallel with your own. The background agent gets its own conversation and returns a final summary via a task notification.\n\nFork from an existing agent when the new agent should inherit its context.",
         "name": "create-agent",

@@ -107,6 +107,13 @@ pub(super) async fn start(
         "todowrite" | "updatecurrentstep" | "creategoal" | "updategoal" => {
             local::start(call, message_index, context)
         }
+        "rulewrite" => match context.local_rules_dir.as_deref() {
+            Some(root) => Ok(ToolStart {
+                messages: Vec::new(),
+                completion: Some(crate::cursor::tools::rule_write::execute(root, call)?),
+            }),
+            None => Ok(unavailable_tool(call)),
+        },
         "semblesearch" | "semblefindrelated" => {
             search::start(runtime, results, call, context, store.cloned()).await
         }

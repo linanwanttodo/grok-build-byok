@@ -445,6 +445,7 @@ pub(crate) async fn prepare(
         &checkpoint_prompt.tools,
         checkpoint.goal().clone(),
         auto_review,
+        local_rules_dir,
     );
     Ok((
         PreparedRun {
@@ -760,6 +761,7 @@ fn exec_context(
     tools: &[crate::model::ToolDefinition],
     goal: GoalHandle,
     auto_review: Option<AutoReviewContext>,
+    local_rules_dir: Option<&std::path::Path>,
 ) -> ExecContext {
     let subagent_overrides = overrides
         .iter()
@@ -780,6 +782,7 @@ fn exec_context(
             .conversation_group_id
             .clone()
             .unwrap_or_else(|| conversation_id.to_string()),
+        local_rules_dir: local_rules_dir.map(std::path::PathBuf::from),
         default_subagent_model: model.model_id.clone(),
         subagent_overrides,
         subagent_models,

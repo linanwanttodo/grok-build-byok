@@ -13,6 +13,7 @@ pub(crate) mod compat;
 pub(crate) mod edit;
 pub(crate) mod registry;
 pub(crate) mod repair;
+pub mod rule_write;
 pub mod runtime;
 mod schedule;
 pub(crate) mod stream;
