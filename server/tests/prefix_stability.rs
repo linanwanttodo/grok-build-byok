@@ -544,13 +544,22 @@ fn engineering_policy_is_appended_to_working_modes_but_not_compaction() {
         .prompt_spec(Mode::Compaction, &ModelSpec::new("model"), &[], false)
         .unwrap();
 
-    let policy = "# Engineering policy";
-    assert_eq!(agent.instructions.matches(policy).count(), 1);
-    assert_eq!(plan.instructions.matches(policy).count(), 1);
+    // Editing modes receive the full policy, ending with its final section.
+    assert!(agent.instructions.contains("## Workflow"));
+    assert!(agent
+        .instructions
+        .contains("## Verification and completion"));
     assert!(agent
         .instructions
         .ends_with("who has not seen your tool calls."));
-    assert!(!compaction.instructions.contains(policy));
+
+    // Plan is read-only: it keeps the evidence and safety rules but is not
+    // told to edit files or verify edits.
+    assert!(plan.instructions.contains("## Work from evidence"));
+    assert!(!plan.instructions.contains("## Verification and completion"));
+    assert!(plan.instructions.contains("## Read-only mode"));
+
+    assert!(!compaction.instructions.contains("## Workflow"));
 
     let again = compiler
         .prompt_spec(Mode::Agent, &ModelSpec::new("model"), &[], false)

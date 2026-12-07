@@ -57,9 +57,11 @@ impl PromptCompiler {
             _ => self.assets.mode(mode).prompt.clone(),
         };
         let mut instructions = prompt.replace("{{FAKE_MODEL_NAME}}", fake_model_name);
-        if mode != Mode::Compaction && !self.assets.engineering().is_empty() {
+        if let Some(policy) =
+            crate::cursor::compile::policy::render(self.assets.engineering(), mode)
+        {
             instructions.push_str("\n\n");
-            instructions.push_str(self.assets.engineering());
+            instructions.push_str(&policy);
         }
         Ok(PromptSpec {
             instructions,

@@ -7,6 +7,7 @@ mod globs;
 mod images;
 mod insert_messages;
 mod model;
+pub mod policy;
 mod rules;
 mod run;
 mod skills;
