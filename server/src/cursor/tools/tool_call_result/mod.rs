@@ -1,6 +1,12 @@
 //! Converts completed Tool work into canonical Tool results.
 mod exec;
 mod gate;
+
+/// Applies the model-visible size gate and the untrusted fence to a completed
+/// tool call. Exposed so behavior tests drive the same path the runtime does.
+pub fn gate_completion(tool_name: &str, tool: &mut pb::tool_call::Tool, content: &mut String) {
+    gate::tool_completion(tool_name, tool, content);
+}
 mod goal;
 mod interaction;
 mod local;

@@ -19,3 +19,8 @@ pub use event::*;
 pub use handle::*;
 pub use model_cycle::*;
 pub use port::*;
+
+/// Deterministic compaction fallback, exposed for behavior tests.
+pub fn fallback_summary_for_test(messages: &[crate::model::CanonicalMessage]) -> String {
+    compaction::fallback_summary(messages)
+}

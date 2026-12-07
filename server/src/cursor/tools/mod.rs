@@ -12,14 +12,14 @@ pub mod codec;
 pub(crate) mod compat;
 pub(crate) mod edit;
 pub(crate) mod registry;
-pub(crate) mod repair;
+pub mod repair;
 pub mod rule_write;
 pub mod runtime;
 mod schedule;
 pub(crate) mod stream;
 pub(crate) mod subagent_models;
 mod tool_call_dispatch;
-pub(crate) mod tool_call_result;
+pub mod tool_call_result;
 
 use crate::{
     model::{CanonicalMessage, MessageContent, Role, ToolCall},

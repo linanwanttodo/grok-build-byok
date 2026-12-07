@@ -41,7 +41,7 @@ const ARGUMENT_ALIASES: [(&str, &str); 12] = [
 
 /// Repairs a call in place and returns a human-readable note when it changed
 /// something, so the caller can tell the model what was fixed.
-pub(crate) fn repair(call: &mut ToolCall) -> Option<String> {
+pub fn repair(call: &mut ToolCall) -> Option<String> {
     let original_name = call.name.clone();
     let original_arguments = call.arguments.clone();
     if call.argument_error.is_some() {
