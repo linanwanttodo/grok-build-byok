@@ -70,7 +70,11 @@ pub(super) struct RunGovernor {
     tool_rounds: u32,
     results: HashMap<u64, u32>,
     edits_since_verification: u32,
-    verification_reminders_sent: u32,
+    completion_reminders_sent: u32,
+    /// The last verification command that failed, as a short label.
+    last_failed_verification: Option<String>,
+    /// Todo items still open, keyed by id.
+    todos: std::collections::HashMap<String, String>,
     reminders: u32,
     compactions: u32,
     model_retries: u32,
@@ -95,7 +99,9 @@ impl RunGovernor {
             tool_rounds: 0,
             results: HashMap::new(),
             edits_since_verification: 0,
-            verification_reminders_sent: 0,
+            completion_reminders_sent: 0,
+            last_failed_verification: None,
+            todos: std::collections::HashMap::new(),
             reminders: 0,
             compactions: 0,
             model_retries: 0,
@@ -145,11 +151,17 @@ impl RunGovernor {
         result: &mut ToolResult,
     ) -> Result<(), String> {
         self.check_deadline()?;
-        if is_verification_call(call) && !result.is_error {
-            self.edits_since_verification = 0;
+        if is_verification_call(call) {
+            if result.is_error {
+                self.last_failed_verification = Some(failure_label(call, result));
+            } else {
+                self.last_failed_verification = None;
+                self.edits_since_verification = 0;
+            }
         } else if is_edit_tool(&call.name) && !result.is_error {
             self.edits_since_verification += 1;
         }
+        self.observe_todos(call);
 
         let fingerprint = result_fingerprint(call, result);
         let count = self.results.entry(fingerprint).or_insert(0);
@@ -175,17 +187,73 @@ impl RunGovernor {
         Ok(())
     }
 
-    /// Returns the reminder to append when the model wants to finish with
-    /// unverified edits, or `None` when the final answer may be accepted.
-    pub(super) fn final_verification_reminder(&mut self) -> Option<String> {
-        if self.edits_since_verification == 0
-            || self.verification_reminders_sent >= MAX_VERIFICATION_REMINDERS
-        {
+    /// Returns the reminder to append when the model wants to finish while the
+    /// evidence says the work is not done, or `None` when the answer may be
+    /// accepted. A failed verification is the strongest signal, then open
+    /// todos, then unverified edits.
+    pub(super) fn final_completion_reminder(&mut self) -> Option<String> {
+        if self.completion_reminders_sent >= MAX_VERIFICATION_REMINDERS {
             return None;
         }
-        self.verification_reminders_sent += 1;
+        let reminder = if let Some(failure) = &self.last_failed_verification {
+            format!(
+                "<system_reminder>Your last verification failed: {failure}. Fix the cause and run the check again before finishing. If it cannot be fixed, say so plainly in your final answer.</system_reminder>"
+            )
+        } else if self.open_todos() > 0 {
+            format!(
+                "<system_reminder>{} todo item(s) are still open. Finish them, or mark the ones you are dropping as cancelled, before reporting completion.</system_reminder>",
+                self.open_todos()
+            )
+        } else if self.edits_since_verification > 0 {
+            VERIFICATION_REMINDER.to_string()
+        } else {
+            return None;
+        };
+        self.completion_reminders_sent += 1;
         self.reminders += 1;
-        Some(VERIFICATION_REMINDER.to_string())
+        Some(reminder)
+    }
+
+    pub(super) fn completion_reminders_sent(&self) -> u32 {
+        self.completion_reminders_sent
+    }
+
+    fn open_todos(&self) -> usize {
+        self.todos
+            .values()
+            .filter(|status| matches!(status.as_str(), "pending" | "in_progress"))
+            .count()
+    }
+
+    /// Tracks TodoWrite state so the completion gate can see open work.
+    fn observe_todos(&mut self, call: &ToolCall) {
+        if normalized_tool_name(&call.name) != "todowrite" {
+            return;
+        }
+        let Some(items) = call
+            .arguments
+            .get("todos")
+            .and_then(|value| value.as_array())
+        else {
+            return;
+        };
+        let merge = call
+            .arguments
+            .get("merge")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        if !merge {
+            self.todos.clear();
+        }
+        for item in items {
+            let Some(id) = item.get("id").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let Some(status) = item.get("status").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            self.todos.insert(id.to_string(), status.to_string());
+        }
     }
 
     /// Counters for the Run's persisted metrics.
@@ -206,10 +274,27 @@ impl RunGovernor {
     pub(super) fn record_model_retry(&mut self) {
         self.model_retries += 1;
     }
+}
 
-    pub(super) fn verification_reminders_sent(&self) -> u32 {
-        self.verification_reminders_sent
+/// A short, readable label for a failed verification result.
+fn failure_label(call: &ToolCall, result: &ToolResult) -> String {
+    let detail = result
+        .content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no output");
+    let mut detail = detail.to_string();
+    if detail.chars().count() > 200 {
+        detail = detail.chars().take(200).collect::<String>() + "...";
     }
+    let command = call
+        .arguments
+        .get("command")
+        .and_then(|value| value.as_str())
+        .map(|command| format!(" `{}`", command.trim()))
+        .unwrap_or_default();
+    format!("{}{command}: {detail}", call.name)
 }
 
 fn is_edit_tool(name: &str) -> bool {
@@ -361,16 +446,16 @@ mod tests {
         let mut result = ok_result(&write, "wrote 10 lines");
         governor.observe_tool_result(&write, &mut result).unwrap();
 
-        assert!(governor.final_verification_reminder().is_some());
-        assert!(governor.final_verification_reminder().is_some());
-        assert!(governor.final_verification_reminder().is_none());
+        assert!(governor.final_completion_reminder().is_some());
+        assert!(governor.final_completion_reminder().is_some());
+        assert!(governor.final_completion_reminder().is_none());
 
         let lint = call("ReadLints", json!({}));
         let mut lint_result = ok_result(&lint, "no diagnostics");
         governor
             .observe_tool_result(&lint, &mut lint_result)
             .unwrap();
-        assert!(governor.final_verification_reminder().is_none());
+        assert!(governor.final_completion_reminder().is_none());
     }
 
     #[test]
@@ -385,19 +470,90 @@ mod tests {
         governor
             .observe_tool_result(&test, &mut test_result)
             .unwrap();
-        assert!(governor.final_verification_reminder().is_none());
+        assert!(governor.final_completion_reminder().is_none());
 
         let ls = call("Shell", json!({"command": "ls src"}));
         let mut ls_result = ok_result(&ls, "main.rs");
         governor.observe_tool_result(&ls, &mut ls_result).unwrap();
-        assert!(governor.final_verification_reminder().is_none());
+        assert!(governor.final_completion_reminder().is_none());
 
         let rewrite = call("Write", json!({"path": "/repo/src/lib.rs"}));
         let mut rewrite_result = ok_result(&rewrite, "wrote 4 lines");
         governor
             .observe_tool_result(&rewrite, &mut rewrite_result)
             .unwrap();
-        assert!(governor.final_verification_reminder().is_some());
+        assert!(governor.final_completion_reminder().is_some());
+    }
+
+    #[test]
+    fn a_failed_verification_is_named_before_the_answer_is_accepted() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let test = call("Shell", json!({"command": "cargo test"}));
+        let mut failed = ToolResult {
+            call_id: test.call_id.clone(),
+            content: "error[E0425]: cannot find value `config`".into(),
+            is_error: true,
+            image: None,
+        };
+        governor.observe_tool_result(&test, &mut failed).unwrap();
+
+        let reminder = governor
+            .final_completion_reminder()
+            .expect("failed verification must be reminded");
+        assert!(reminder.contains("last verification failed"), "{reminder}");
+        assert!(reminder.contains("cargo test"), "{reminder}");
+        assert!(reminder.contains("E0425"), "{reminder}");
+
+        // A later passing check clears the failure.
+        let mut passed = ok_result(&test, "test result: ok");
+        governor.observe_tool_result(&test, &mut passed).unwrap();
+        assert!(governor.final_completion_reminder().is_none());
+    }
+
+    #[test]
+    fn open_todos_block_completion_until_they_are_closed() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let todos = call(
+            "TodoWrite",
+            json!({
+                "merge": false,
+                "todos": [
+                    {"id": "1", "content": "write test", "status": "completed"},
+                    {"id": "2", "content": "fix bug", "status": "in_progress"}
+                ]
+            }),
+        );
+        let mut result = ok_result(&todos, "todos updated");
+        governor.observe_tool_result(&todos, &mut result).unwrap();
+
+        let reminder = governor
+            .final_completion_reminder()
+            .expect("open todo must be reminded");
+        assert!(
+            reminder.contains("1 todo item(s) are still open"),
+            "{reminder}"
+        );
+
+        // Marking it done releases the gate.
+        let done = call(
+            "TodoWrite",
+            json!({
+                "merge": true,
+                "todos": [{"id": "2", "content": "fix bug", "status": "completed"}]
+            }),
+        );
+        let mut result = ok_result(&done, "todos updated");
+        governor.observe_tool_result(&done, &mut result).unwrap();
+        assert!(governor.final_completion_reminder().is_none());
+    }
+
+    #[test]
+    fn a_clean_run_is_accepted_without_a_reminder() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let read = call("Read", json!({"path": "/repo/a.rs"}));
+        let mut result = ok_result(&read, "contents");
+        governor.observe_tool_result(&read, &mut result).unwrap();
+        assert!(governor.final_completion_reminder().is_none());
     }
 
     #[test]

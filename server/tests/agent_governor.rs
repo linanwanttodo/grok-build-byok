@@ -11,8 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 use cursor_server::{
     model::{
-        CanonicalMessage, ConversationId, MessageContent, ModelSpec, Origin, PreparedRun,
-        PromptSpec, Role, RunAction, RunId, RunKind, ToolResult,
+        CanonicalMessage, ContentPart, ConversationId, MessageContent, ModelSpec, Origin,
+        PreparedRun, PromptSpec, Role, RunAction, RunId, RunKind, ToolResult,
     },
     provider::{FinishReason, ModelEvent},
     run::{channel, RunEngine, RunEvent, RunFailure, RunOutcome},
@@ -208,4 +208,79 @@ async fn temp_store() -> (tempfile::TempDir, Store) {
     );
     let store = Store::connect(&url).await.unwrap();
     (directory, store)
+}
+
+#[tokio::test]
+async fn a_failed_verification_blocks_completion_with_evidence() {
+    let (directory, store) = temp_store().await;
+    let provider = FakeProvider::default();
+    provider.push(tool_call_events(
+        "call-1",
+        "Write",
+        r#"{"path":"/repo/src/main.rs"}"#,
+    ));
+    provider.push(tool_call_events(
+        "call-2",
+        "Shell",
+        r#"{"command":"cargo test --workspace"}"#,
+    ));
+    for _ in 0..3 {
+        provider.push(text_events("Everything is done."));
+    }
+
+    let (port, mut session, handle) = channel(RunId::new("run-governor"), 512);
+    let engine = RunEngine::new(store.clone(), Arc::new(provider.clone()));
+    let prepared = prepared_run(&store).await;
+    let engine_task =
+        tokio::spawn(async move { engine.run(prepared, port, CancellationToken::new()).await });
+
+    let mut round = 0_u32;
+    while let Some(event) = session.events.recv().await {
+        match event {
+            RunEvent::MessagesCommitted(committed) => committed.barrier.complete(Ok(())),
+            RunEvent::ExecuteToolRound { .. } => {
+                round += 1;
+                let result = if round == 1 {
+                    ToolResult {
+                        call_id: "call-1".into(),
+                        content: "wrote 10 lines".into(),
+                        is_error: false,
+                        image: None,
+                    }
+                } else {
+                    ToolResult {
+                        call_id: "call-2".into(),
+                        content: "error[E0425]: cannot find value `config`".into(),
+                        is_error: true,
+                        image: None,
+                    }
+                };
+                let _ = handle.tool_result(result).await;
+            }
+            _ => {}
+        }
+    }
+    let outcome = engine_task.await.unwrap();
+    assert_eq!(outcome, RunOutcome::Completed);
+
+    let messages = store
+        .load_current_messages(&ConversationId::new("conversation-governor"))
+        .await
+        .unwrap();
+    let blocking = messages
+        .iter()
+        .filter_map(|message| {
+            let MessageContent::Parts { parts } = &message.content else {
+                return None;
+            };
+            let ContentPart::Text { text } = parts.first()? else {
+                return None;
+            };
+            text.contains("last verification failed").then_some(text)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(blocking.len(), 2, "the failure is reminded at most twice");
+    assert!(blocking[0].contains("cargo test"), "{}", blocking[0]);
+    assert!(blocking[0].contains("E0425"), "{}", blocking[0]);
+    drop(directory);
 }

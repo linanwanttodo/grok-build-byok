@@ -680,11 +680,11 @@ impl RunEngine {
             }
 
             if cycle.calls.is_empty() {
-                if let Some(reminder) = governor.final_verification_reminder() {
+                if let Some(reminder) = governor.final_completion_reminder() {
                     let event_id = format!(
                         "governor-verify:{}:{}",
                         prepared.run_id,
-                        governor.verification_reminders_sent()
+                        governor.completion_reminders_sent()
                     );
                     let mut reminder_message = CanonicalMessage::text(
                         format!("runtime:{event_id}"),
