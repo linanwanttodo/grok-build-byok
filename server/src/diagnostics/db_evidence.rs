@@ -29,7 +29,8 @@ const MODEL_COLUMNS: &str = "model_hash, model_type, base_url, use_full_url, ope
     context_window_tokens, max_completion_tokens, anthropic_max_tokens, thinking_budget_tokens, \
     created_at_ms, updated_at_ms";
 const RUN_COLUMNS: &str = "run_id, conversation_id, status, run_kind, subagent_kind, \
-    provider_call_index, failure_category, failure_summary, created_at_ms, updated_at_ms";
+    provider_call_index, failure_category, failure_summary, tool_rounds, model_cycles, \
+    compactions, model_retries, governor_events, created_at_ms, updated_at_ms";
 const TOOL_ROUND_COLUMNS: &str =
     "round_id, status, version, next_completion_seq, created_at_ms, updated_at_ms";
 const TOOL_CALL_COLUMNS: &str = "call_id, name, status, result_is_error, completed_at_ms";

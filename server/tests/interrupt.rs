@@ -214,7 +214,13 @@ async fn a_replaced_run_cannot_overwrite_its_cancelled_status() {
     .unwrap();
     store.claim_run(&second).await.unwrap();
     assert!(!store
-        .finish_run(&first.run_id, RunStatus::Completed, None, None,)
+        .finish_run(
+            &first.run_id,
+            RunStatus::Completed,
+            None,
+            None,
+            cursor_server::run::RunMetrics::default(),
+        )
         .await
         .unwrap());
 

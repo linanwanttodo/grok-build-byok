@@ -71,6 +71,19 @@ pub(super) struct RunGovernor {
     results: HashMap<u64, u32>,
     edits_since_verification: u32,
     verification_reminders_sent: u32,
+    reminders: u32,
+    compactions: u32,
+    model_retries: u32,
+}
+
+/// The part of the governor's state worth persisting on the Run row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunMetrics {
+    pub tool_rounds: u32,
+    pub model_cycles: u32,
+    pub compactions: u32,
+    pub model_retries: u32,
+    pub governor_events: u32,
 }
 
 impl RunGovernor {
@@ -83,6 +96,9 @@ impl RunGovernor {
             results: HashMap::new(),
             edits_since_verification: 0,
             verification_reminders_sent: 0,
+            reminders: 0,
+            compactions: 0,
+            model_retries: 0,
         }
     }
 
@@ -154,6 +170,7 @@ impl RunGovernor {
                 IDLE_SUCCESS_REMINDER
             };
             result.content.push_str(&format!("\n\n{reminder}"));
+            self.reminders += 1;
         }
         Ok(())
     }
@@ -167,7 +184,27 @@ impl RunGovernor {
             return None;
         }
         self.verification_reminders_sent += 1;
+        self.reminders += 1;
         Some(VERIFICATION_REMINDER.to_string())
+    }
+
+    /// Counters for the Run's persisted metrics.
+    pub(super) fn metrics(&self) -> RunMetrics {
+        RunMetrics {
+            tool_rounds: self.tool_rounds,
+            model_cycles: self.model_cycles,
+            compactions: self.compactions,
+            model_retries: self.model_retries,
+            governor_events: self.reminders,
+        }
+    }
+
+    pub(super) fn record_compaction(&mut self) {
+        self.compactions += 1;
+    }
+
+    pub(super) fn record_model_retry(&mut self) {
+        self.model_retries += 1;
     }
 
     pub(super) fn verification_reminders_sent(&self) -> u32 {

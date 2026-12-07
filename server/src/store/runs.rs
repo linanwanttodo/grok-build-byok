@@ -164,12 +164,31 @@ impl Store {
             .ok_or_else(|| Error::Store(format!("run is not active: {run_id}")))
     }
 
+    /// Loop metrics recorded for one Run.
+    pub async fn run_metrics(&self, run_id: &str) -> Result<Option<crate::run::RunMetrics>> {
+        let row = sqlx::query(
+            "SELECT tool_rounds, model_cycles, compactions, model_retries, governor_events
+             FROM runs WHERE run_id = ?",
+        )
+        .bind(run_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|row| crate::run::RunMetrics {
+            tool_rounds: row.get::<i64, _>(0) as u32,
+            model_cycles: row.get::<i64, _>(1) as u32,
+            compactions: row.get::<i64, _>(2) as u32,
+            model_retries: row.get::<i64, _>(3) as u32,
+            governor_events: row.get::<i64, _>(4) as u32,
+        }))
+    }
+
     pub async fn finish_run(
         &self,
         run_id: &RunId,
         status: RunStatus,
         usage: Option<Usage>,
         failure: Option<(&str, &str)>,
+        metrics: crate::run::RunMetrics,
     ) -> Result<bool> {
         let usage_json = serde_json::to_string(&usage)?;
         let mut session = self.write_session().await?;
@@ -202,13 +221,19 @@ impl Store {
         let now = now_ms();
         sqlx::query(
             "UPDATE runs SET status = ?, turn_usage_json = ?, failure_category = ?,
-             failure_summary = ?, updated_at_ms = ?
+             failure_summary = ?, tool_rounds = ?, model_cycles = ?, compactions = ?,
+             model_retries = ?, governor_events = ?, updated_at_ms = ?
              WHERE run_id = ? AND status = 'running'",
         )
         .bind(status.as_str())
         .bind(usage_json)
         .bind(category)
         .bind(summary)
+        .bind(metrics.tool_rounds as i64)
+        .bind(metrics.model_cycles as i64)
+        .bind(metrics.compactions as i64)
+        .bind(metrics.model_retries as i64)
+        .bind(metrics.governor_events as i64)
         .bind(now)
         .bind(run_id.as_str())
         .execute(&mut *tx)

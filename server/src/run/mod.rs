@@ -16,6 +16,7 @@ mod tool_round;
 pub use command::*;
 pub use engine::*;
 pub use event::*;
+pub use governor::RunMetrics;
 pub use handle::*;
 pub use model_cycle::*;
 pub use port::*;

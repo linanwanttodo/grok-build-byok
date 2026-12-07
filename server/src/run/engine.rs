@@ -63,16 +63,19 @@ impl RunEngine {
                 return outcome;
             }
         };
+        let mut governor = RunGovernor::new(GovernorLimits::default());
         let outcome = self
             .run_claimed(
                 &prepared,
                 claimed.head_checkpoint_id,
                 &mut client,
                 &cancellation,
+                &mut governor,
             )
             .await;
         let usage = outcome.1;
         let outcome = outcome.0;
+        let metrics = governor.metrics();
         let (status, failure) = match &outcome {
             RunOutcome::Completed => (RunStatus::Completed, None),
             RunOutcome::Cancelled => (RunStatus::Cancelled, None),
@@ -86,7 +89,7 @@ impl RunEngine {
             .map(|(category, summary)| (*category, summary.as_str()));
         if let Err(error) = self
             .store
-            .finish_run(&prepared.run_id, status, usage, failure_ref)
+            .finish_run(&prepared.run_id, status, usage, failure_ref, metrics)
             .await
         {
             tracing::error!(run_id = %prepared.run_id, %error, "failed to persist Run outcome");
@@ -109,6 +112,7 @@ impl RunEngine {
         mut checkpoint: crate::model::CheckpointId,
         client: &mut RunPort,
         cancellation: &CancellationToken,
+        governor: &mut RunGovernor,
     ) -> (RunOutcome, Option<Usage>) {
         let mut usage = None;
         let mut context_usage_anchor = match self
@@ -119,7 +123,6 @@ impl RunEngine {
             Ok(anchor) => anchor,
             Err(error) => return (RunOutcome::Failed(error.into()), usage),
         };
-        let mut governor = RunGovernor::new(GovernorLimits::default());
         tracing::info!(
             checkpoint_id = checkpoint.0,
             "Run claimed conversation ownership"
@@ -181,7 +184,7 @@ impl RunEngine {
                     assistant: round.assistant.clone(),
                     calls: round.calls.clone(),
                     recovered_started_at_ms: Some(round.started_at_ms),
-                    governor: &mut governor,
+                    governor,
                 },
                 Vec::new(),
             )
@@ -248,6 +251,7 @@ impl RunEngine {
                         if let Some(compaction_usage) = compaction_usage {
                             accumulate_usage(&mut usage, compaction_usage);
                         }
+                        governor.record_compaction();
                         continue 'model;
                     }
                     Err(outcome) => return (outcome, usage),
@@ -470,6 +474,7 @@ impl RunEngine {
                             return (RunOutcome::Failed(cycle_failure.failure), usage);
                         }
                         retries += 1;
+                        governor.record_model_retry();
                         let message = failure_message(&cycle_failure.failure);
                         let delay = retry_delay(retries, &message);
                         tracing::warn!(
@@ -811,7 +816,7 @@ impl RunEngine {
                     },
                     calls: cycle.calls,
                     recovered_started_at_ms: None,
-                    governor: &mut governor,
+                    governor,
                 },
                 pending_insertions,
             )

@@ -136,6 +136,7 @@ impl ConversationOutput {
                         crate::store::RunStatus::Failed,
                         None,
                         Some((category, summary.as_str())),
+                        crate::run::RunMetrics::default(),
                     )
                     .await;
                 self.run.cancel();
