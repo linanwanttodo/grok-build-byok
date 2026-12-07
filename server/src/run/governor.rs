@@ -73,6 +73,8 @@ pub(super) struct RunGovernor {
     completion_reminders_sent: u32,
     /// The last verification command that failed, as a short label.
     last_failed_verification: Option<String>,
+    /// Whether a PostToolUse hook reported a problem on the last edit.
+    hook_reported_problem: bool,
     /// Todo items still open, keyed by id.
     todos: std::collections::HashMap<String, String>,
     reminders: u32,
@@ -101,6 +103,7 @@ impl RunGovernor {
             edits_since_verification: 0,
             completion_reminders_sent: 0,
             last_failed_verification: None,
+            hook_reported_problem: false,
             todos: std::collections::HashMap::new(),
             reminders: 0,
             compactions: 0,
@@ -160,6 +163,9 @@ impl RunGovernor {
             }
         } else if is_edit_tool(&call.name) && !result.is_error {
             self.edits_since_verification += 1;
+            // A hook that reports a problem after an edit is verification
+            // evidence the model has not acted on yet.
+            self.hook_reported_problem = hook_reports_problem(&result.content);
         }
         self.observe_todos(call);
 
@@ -204,6 +210,8 @@ impl RunGovernor {
                 "<system_reminder>{} todo item(s) are still open. Finish them, or mark the ones you are dropping as cancelled, before reporting completion.</system_reminder>",
                 self.open_todos()
             )
+        } else if self.hook_reported_problem {
+            "<system_reminder>A hook reported a problem with your last edit. Fix it before finishing; if it is not a real problem, say why in your final answer.</system_reminder>".to_string()
         } else if self.edits_since_verification > 0 {
             VERIFICATION_REMINDER.to_string()
         } else {
@@ -295,6 +303,20 @@ fn failure_label(call: &ToolCall, result: &ToolResult) -> String {
         .map(|command| format!(" `{}`", command.trim()))
         .unwrap_or_default();
     format!("{}{command}: {detail}", call.name)
+}
+
+/// Whether hook output attached to a tool result flags a problem.
+///
+/// Hooks are user scripts, so the signal is deliberately narrow: a hook block
+/// that mentions an error, warning, or failing check.
+fn hook_reports_problem(content: &str) -> bool {
+    if !content.contains("<hook_context") {
+        return false;
+    }
+    let lowered = content.to_ascii_lowercase();
+    ["error", "warning", "failed", "failure", "violation"]
+        .iter()
+        .any(|marker| lowered.contains(marker))
 }
 
 fn is_edit_tool(name: &str) -> bool {
@@ -545,6 +567,38 @@ mod tests {
         let mut result = ok_result(&done, "todos updated");
         governor.observe_tool_result(&done, &mut result).unwrap();
         assert!(governor.final_completion_reminder().is_none());
+    }
+
+    #[test]
+    fn a_hook_that_reports_a_problem_blocks_completion() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let write = call("Write", json!({"path": "/repo/src/main.rs"}));
+        let mut result = ok_result(
+            &write,
+            "wrote 10 lines\n\n<hook_context event=\"PostToolUse\">\nerror: unused import\n</hook_context>",
+        );
+        governor.observe_tool_result(&write, &mut result).unwrap();
+
+        let reminder = governor
+            .final_completion_reminder()
+            .expect("a hook-reported problem must be reminded");
+        assert!(reminder.contains("hook reported a problem"), "{reminder}");
+    }
+
+    #[test]
+    fn a_clean_hook_report_does_not_block_completion() {
+        let mut governor = RunGovernor::new(GovernorLimits::default());
+        let write = call("Write", json!({"path": "/repo/src/main.rs"}));
+        let mut result = ok_result(
+            &write,
+            "wrote 10 lines\n\n<hook_context event=\"PostToolUse\">\nformatted 1 file\n</hook_context>",
+        );
+        governor.observe_tool_result(&write, &mut result).unwrap();
+
+        // The edit is still unverified, so the plain verification reminder
+        // applies; the hook itself must not be blamed.
+        let reminder = governor.final_completion_reminder().unwrap();
+        assert!(!reminder.contains("hook reported a problem"), "{reminder}");
     }
 
     #[test]
