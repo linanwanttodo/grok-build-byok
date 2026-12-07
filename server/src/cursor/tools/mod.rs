@@ -12,6 +12,7 @@ pub mod codec;
 pub(crate) mod compat;
 pub(crate) mod edit;
 pub(crate) mod registry;
+pub(crate) mod repair;
 pub mod runtime;
 mod schedule;
 pub(crate) mod stream;
@@ -113,8 +114,23 @@ impl ToolDispatcher {
             }
             let message_index = first_tool_index + position;
             let publish_started = !state.started.contains(&call.call_id);
-            if let Some(error) = &call.argument_error {
-                dispatched.push(validation_failure(call, error.clone()));
+            let mut call = call.clone();
+            if let Some(note) = repair::repair(&mut call) {
+                tracing::info!(call_id = %call.call_id, %note, "repaired tool call");
+            }
+            let call = &call;
+            if call.argument_error.is_some() {
+                dispatched.push(validation_failure(
+                    call,
+                    repair::explain_argument_error(call),
+                ));
+                continue;
+            }
+            // The codec validates argument types and produces the precise
+            // message, so only check for missing keys that the codec would
+            // accept as an empty value.
+            if let Some(error) = repair::missing_required_arguments(call) {
+                dispatched.push(validation_failure(call, error));
                 continue;
             }
             let edit_path = if dynamic_mcp.contains_key(&call.name) {

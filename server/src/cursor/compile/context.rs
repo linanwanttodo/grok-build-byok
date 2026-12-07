@@ -21,6 +21,74 @@ use super::{rules, skills};
 
 const AGENT_RULES_INSTRUCTION: &str = "Rules below are not loaded. When a rule description matches the current task, read the file at its fullPath before continuing.";
 
+/// Always-on request-context sections get explicit budgets so one oversized
+/// rules file or MCP catalog cannot crowd out conversation history. Budgets
+/// are shares of the model context window, materialized with the same
+/// chars-per-token estimate the skills catalog uses.
+const CHARS_PER_TOKEN: usize = 4;
+const DEFAULT_CONTEXT_WINDOW_TOKENS: u64 = 200_000;
+const RULES_BUDGET_PERCENT: u64 = 8;
+const GIT_STATUS_BUDGET_PERCENT: u64 = 4;
+const SUBAGENTS_BUDGET_PERCENT: u64 = 1;
+const DYNAMIC_TOOLS_BUDGET_PERCENT: u64 = 4;
+const SELECTED_CONTEXT_CHAR_CAP: usize = 60_000;
+
+fn section_budget(window_tokens: Option<u64>, percent: u64) -> usize {
+    (window_tokens.unwrap_or(DEFAULT_CONTEXT_WINDOW_TOKENS) as usize)
+        .saturating_mul(CHARS_PER_TOKEN)
+        .saturating_mul(percent as usize)
+        / 100
+}
+
+/// Truncates one oversized entry at a char boundary with a visible notice.
+fn truncate_with_notice(body: &str, cap: usize, label: &str) -> String {
+    if body.len() <= cap {
+        return body.to_string();
+    }
+    let mut end = cap;
+    while end > 0 && !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n[{} truncated: showing {} of {} chars; use Read on the source for full detail]",
+        body[..end].trim_end(),
+        label,
+        end,
+        body.len()
+    )
+}
+
+/// Greedily keeps whole entries inside the budget; the entry that crosses it
+/// is truncated, later entries are dropped with a count notice.
+fn fit_sections(entries: Vec<String>, cap: usize, label: &str) -> Vec<String> {
+    let mut kept = Vec::with_capacity(entries.len());
+    let mut used = 0usize;
+    let mut dropped = 0usize;
+    for entry in entries {
+        if used + entry.len() <= cap {
+            used += entry.len();
+            kept.push(entry);
+            continue;
+        }
+        if kept.len() == kept.capacity() || used < cap {
+            let remaining = cap.saturating_sub(used);
+            if remaining > 128 {
+                kept.push(truncate_with_notice(&entry, remaining, label));
+                used = cap;
+            }
+        }
+        dropped += 1;
+    }
+    if dropped > 0 {
+        kept.push(format!(
+            "[{} budget: {dropped} entr{} omitted to protect conversation history]",
+            label,
+            if dropped == 1 { "y was" } else { "ies were" }
+        ));
+    }
+    kept
+}
+
 const DYNAMIC_TOOLS_INSTRUCTION: &str = r#"You have access to tools through dynamic namespaces, e.g. MCP servers, using `GetMcpTools` and `CallMcpTool`.
 
 ## Dynamic Tool Discovery and Invocation
@@ -253,16 +321,25 @@ pub fn compile_context(
             ));
         }
     }
-    sections.extend(context.git_repos.iter().map(|repo| {
-        format!(
-            "<git_status>\nThis is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.\n\n\nGit repo: {}\n\n```\n{}\n```\n</git_status>",
-            neutralize_prompt_body(&repo.path),
-            neutralize_prompt_body(&repo.status)
-        )
-    }));
+    let git_budget = section_budget(context_window_tokens, GIT_STATUS_BUDGET_PERCENT);
+    sections.extend(fit_sections(
+        context
+            .git_repos
+            .iter()
+            .map(|repo| {
+                format!(
+                    "<git_status>\nThis is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.\n\n\nGit repo: {}\n\n```\n{}\n```\n</git_status>",
+                    neutralize_prompt_body(&repo.path),
+                    neutralize_prompt_body(&repo.status)
+                )
+            })
+            .collect(),
+        git_budget,
+        "git status",
+    ));
     sections.extend(transcripts);
     let skill_index = rules::SkillIndex::new(context);
-    let mut rule_bodies = Vec::new();
+    let mut rule_entries: Vec<String> = Vec::new();
     let mut catalogs = Vec::new();
     let mut catalogued = HashSet::new();
     for rule in context.rules.iter().chain(context.non_file_rules.iter()) {
@@ -270,10 +347,10 @@ pub fn compile_context(
             continue;
         }
         match rules::rule_kind(rule) {
-            rules::RuleKind::Always => rules::push_rule_content(&mut rule_bodies, rule),
+            rules::RuleKind::Always => rule_entries.push(rules::render_rule_content(rule)),
             rules::RuleKind::AgentFetched { description } => {
                 if description.trim().is_empty() || rule.full_path.trim().is_empty() {
-                    rules::push_rule_content(&mut rule_bodies, rule);
+                    rule_entries.push(rules::render_rule_content(rule));
                     continue;
                 }
                 if catalogued.insert(rule.full_path.as_str()) {
@@ -287,12 +364,17 @@ pub fn compile_context(
             rules::RuleKind::Globbed { .. } | rules::RuleKind::Manual => {}
         }
     }
-    rule_bodies.extend(context.cloud_rule.iter().map(|rule| {
-        format!(
+    if let Some(rule) = &context.cloud_rule {
+        rule_entries.push(format!(
             "<user_rule>\n{}\n</user_rule>",
             neutralize_prompt_body(rule)
-        )
-    }));
+        ));
+    }
+    let rule_bodies = fit_sections(
+        rule_entries,
+        section_budget(context_window_tokens, RULES_BUDGET_PERCENT),
+        "rules",
+    );
     if !rule_bodies.is_empty() {
         sections.push(format!("<rules>\n{}\n</rules>", rule_bodies.join("\n")));
     }
@@ -306,17 +388,22 @@ pub fn compile_context(
     if let Some(section) = skills::section(context, context_window_tokens) {
         sections.push(section);
     }
-    let subagents = context
-        .custom_subagents
-        .iter()
-        .map(|agent| {
-            format!(
-                "<subagent name=\"{}\">{}</subagent>",
-                xml(&agent.name),
-                neutralize_prompt_body(&agent.description)
-            )
-        })
-        .collect::<Vec<_>>();
+    let subagent_budget = section_budget(context_window_tokens, SUBAGENTS_BUDGET_PERCENT);
+    let subagents = fit_sections(
+        context
+            .custom_subagents
+            .iter()
+            .map(|agent| {
+                format!(
+                    "<subagent name=\"{}\">{}</subagent>",
+                    xml(&agent.name),
+                    neutralize_prompt_body(&agent.description)
+                )
+            })
+            .collect(),
+        subagent_budget,
+        "subagent catalog",
+    );
     if !subagents.is_empty() {
         sections.push(format!(
             "<subagents>\n{}\n</subagents>",
@@ -324,11 +411,15 @@ pub fn compile_context(
         ));
     }
     if let Some(options) = active_meta_tool_options(context) {
-        let namespaces = options
-            .mcp_descriptors
-            .iter()
-            .filter_map(|server| compile_dynamic_namespace(server, context))
-            .collect::<Vec<_>>();
+        let namespaces = fit_sections(
+            options
+                .mcp_descriptors
+                .iter()
+                .filter_map(|server| compile_dynamic_namespace(server, context))
+                .collect(),
+            section_budget(context_window_tokens, DYNAMIC_TOOLS_BUDGET_PERCENT),
+            "dynamic tool namespaces",
+        );
         if !namespaces.is_empty() {
             sections.push(format!(
                 "<dynamic_tools>\n{DYNAMIC_TOOLS_INSTRUCTION}\n\nAvailable dynamic tool namespaces:\n\n<dynamic_tool_namespaces>\n{}\n</dynamic_tool_namespaces>\n\n\nIf an MCP-backed namespace requires authentication, call `mcp_auth` through `CallMcpTool` for that namespace, then inspect it again and retry if appropriate. Do not authenticate namespaces preemptively or repeatedly.\n</dynamic_tools>",
@@ -336,13 +427,17 @@ pub fn compile_context(
             ));
         }
     } else {
-        let servers = context
-            .mcp_meta_tool_options
-            .as_ref()
-            .into_iter()
-            .flat_map(|options| &options.mcp_descriptors)
-            .filter_map(compile_mcp_descriptor)
-            .collect::<Vec<_>>();
+        let servers = fit_sections(
+            context
+                .mcp_meta_tool_options
+                .as_ref()
+                .into_iter()
+                .flat_map(|options| &options.mcp_descriptors)
+                .filter_map(compile_mcp_descriptor)
+                .collect(),
+            section_budget(context_window_tokens, DYNAMIC_TOOLS_BUDGET_PERCENT),
+            "MCP tool catalog",
+        );
         if !servers.is_empty() {
             sections.push(format!(
                 "<mcp_meta_tools>\nThe following MCP tools are available. Call a listed tool directly with CallMcpTool without calling GetMcpTools first. If a call returns an error, use it to correct the arguments or authentication and retry when appropriate.\n<mcp_meta_tool_servers>\n{}\n</mcp_meta_tool_servers>\n</mcp_meta_tools>",
@@ -572,7 +667,73 @@ pub fn selected_context(user: &pb::UserMessage) -> Option<String> {
                 .unwrap_or_default()
         )
     }));
-    Some(sections.join("\n\n"))
+    Some(cap_selected_context(sections))
+}
+
+/// Turn-scoped selections (open files, pasted code, terminal dumps) are capped
+/// per entry so one large file cannot crowd out the rest. A truncated entry
+/// keeps its opening tag and the tail of its body: the end of a terminal log
+/// or a file is often the part that matters most.
+fn cap_selected_context(sections: Vec<String>) -> String {
+    let per_entry = SELECTED_CONTEXT_CHAR_CAP / 2;
+    let mut kept = Vec::with_capacity(sections.len());
+    let mut used = 0usize;
+    let mut truncated = 0usize;
+    for section in sections {
+        let remaining = SELECTED_CONTEXT_CHAR_CAP.saturating_sub(used);
+        if remaining == 0 {
+            truncated += 1;
+            continue;
+        }
+        let limit = remaining.min(per_entry);
+        if section.len() <= limit {
+            used += section.len();
+            kept.push(section);
+            continue;
+        }
+        let shortened = truncate_entry(&section, limit);
+        used += shortened.len();
+        kept.push(shortened);
+        truncated += 1;
+    }
+    if truncated > 0 {
+        kept.push(format!(
+            "[selected context: {truncated} entr{} truncated or omitted to protect conversation history; use Read on the referenced paths for full content]",
+            if truncated == 1 { "y was" } else { "ies were" }
+        ));
+    }
+    kept.join("\n\n")
+}
+
+/// Keeps the opening tag of an entry and truncates its body head-and-tail.
+fn truncate_entry(section: &str, limit: usize) -> String {
+    let (tag, body) = match section.find('>') {
+        Some(end) if section[..end].starts_with('<') && end + 1 < section.len() => {
+            (&section[..=end], &section[end + 1..])
+        }
+        _ => ("", section),
+    };
+    let body_limit = limit.saturating_sub(tag.len() + 1);
+    if body.len() <= body_limit {
+        return section.to_string();
+    }
+    let head = body_limit * 2 / 3;
+    let tail = body_limit - head;
+    let mut head_end = head.min(body.len());
+    while head_end > 0 && !body.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = body.len().saturating_sub(tail);
+    while tail_start < body.len() && !body.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    format!(
+        "{tag}\n{}\n[truncated: {} of {} chars hidden; use Read on the referenced path for full content]\n{}",
+        body[..head_end].trim_end(),
+        body.len() - head_end - (body.len() - tail_start),
+        body.len(),
+        body[tail_start..].trim_start()
+    )
 }
 
 pub fn dynamic_mcp(
@@ -1012,5 +1173,112 @@ mod mcp_schema_tests {
             normalized.pointer("/properties/choice/oneOf/0/properties/name/maxLength"),
             Some(&serde_json::json!(8))
         );
+    }
+
+    fn inline_rule(content: String) -> pb::CursorRule {
+        pb::CursorRule {
+            content,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn always_rules_fit_inside_the_rules_budget_with_a_notice() {
+        // 50k window * 4 chars/token * 8% = 16,000 chars for rules.
+        let context = pb::RequestContext {
+            rules: vec![
+                inline_rule("x".repeat(10_000)),
+                inline_rule("y".repeat(10_000)),
+                inline_rule("z".repeat(10_000)),
+            ],
+            ..Default::default()
+        };
+
+        let rendered = compile_context(&context, "2026-12-07", Some(50_000));
+
+        assert!(rendered.contains("<user_rule>\nxxxx"), "{rendered}");
+        assert!(rendered.contains("[rules truncated:"), "{rendered}");
+        assert!(
+            rendered.contains("rules budget: 2 entries were omitted"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("<user_rule>\nzzzz"), "{rendered}");
+    }
+
+    #[test]
+    fn git_status_is_capped_per_window() {
+        // 10k window * 4 * 4% = 1,600 chars for git status.
+        let context = pb::RequestContext {
+            git_repos: vec![pb::GitRepoInfo {
+                path: "/repo".into(),
+                status: "M ".to_string() + &"a".repeat(5_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let rendered = compile_context(&context, "2026-12-07", Some(10_000));
+
+        assert!(rendered.contains("Git repo: /repo"), "{rendered}");
+        assert!(rendered.contains("[git status truncated:"), "{rendered}");
+        assert!(rendered.len() < 4_000, "{rendered}");
+    }
+
+    #[test]
+    fn oversized_subagent_catalogs_report_omissions() {
+        // 10k window * 4 * 1% = 400 chars for subagents.
+        let context = pb::RequestContext {
+            custom_subagents: vec![
+                pb::CustomSubagent {
+                    name: "first".into(),
+                    description: "d".repeat(300),
+                    ..Default::default()
+                },
+                pb::CustomSubagent {
+                    name: "second".into(),
+                    description: "e".repeat(300),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let rendered = compile_context(&context, "2026-12-07", Some(10_000));
+
+        assert!(rendered.contains("subagent name=\"first\""), "{rendered}");
+        assert!(
+            rendered.contains("subagent catalog budget: 1 entry was omitted"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn oversized_selected_context_keeps_head_and_tail() {
+        let user = pb::UserMessage {
+            selected_context: Some(pb::SelectedContext {
+                files: vec![
+                    pb::SelectedFile {
+                        path: "/repo/first.rs".into(),
+                        content: "F".repeat(45_000),
+                        ..Default::default()
+                    },
+                    pb::SelectedFile {
+                        path: "/repo/last.rs".into(),
+                        content: "L".repeat(45_000),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let rendered = selected_context(&user).unwrap();
+
+        assert!(rendered.len() <= 62_000, "{}", rendered.len());
+        assert!(rendered.contains("/repo/first.rs"), "{rendered}");
+        assert!(rendered.contains("/repo/last.rs"), "{rendered}");
+        assert!(rendered.contains("selected context:"), "{rendered}");
+        assert!(rendered.contains("</file>"), "{rendered}");
     }
 }

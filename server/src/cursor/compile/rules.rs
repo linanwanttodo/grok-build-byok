@@ -143,12 +143,20 @@ impl<'a> SkillIndex<'a> {
     }
 }
 
-pub(super) fn push_rule_content(rules: &mut Vec<String>, rule: &pb::CursorRule) {
-    if !rule.content.trim().is_empty() {
-        rules.push(format!(
+pub(super) fn render_rule_content(rule: &pb::CursorRule) -> String {
+    if rule.content.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
             "<user_rule>\n{}\n</user_rule>",
             neutralize_prompt_body(&rule.content)
-        ));
+        )
+    }
+}
+
+pub(super) fn push_rule_content(rules: &mut Vec<String>, rule: &pb::CursorRule) {
+    if !rule.content.trim().is_empty() {
+        rules.push(render_rule_content(rule));
     }
 }
 
