@@ -112,7 +112,7 @@ impl App {
             control.set_diagnostics(hub);
         }
         let harness = control.cursor_harness().clone();
-        let routes = api::cursor::routers(registry.clone(), clients.clone())?;
+        let routes = api::cursor::routers(registry.clone(), clients.clone(), store.clone())?;
         harness.set_agent_router(routes.agent);
         let mut router = routes.main.merge(byok);
         router = match &config.console {

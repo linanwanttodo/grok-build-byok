@@ -109,6 +109,36 @@ export interface CursorHarnessStatus {
   patch: CursorPatchStatus | null;
 }
 
+export interface LocalCursorAccount {
+  display_name: string;
+  email: string;
+  avatar_url: string | null;
+}
+
+export interface LocalCursorAccountInput {
+  display_name: string;
+  email: string;
+  avatar_url: string | null;
+}
+
+export interface SavedCursorAccount {
+  account_id: string;
+  display_name: string;
+  email: string;
+  avatar_url: string | null;
+  created_at_ms: number;
+  last_used_at_ms: number;
+}
+
+export type ActiveCursorAccount = "local" | "official" | "signed_out";
+
+export interface CursorAccountsView {
+  local: LocalCursorAccount;
+  official: SavedCursorAccount[];
+  active: ActiveCursorAccount;
+  active_account_id: string | null;
+}
+
 export interface PortSettings {
   proxy_port: number;
   service_port: number;
@@ -601,6 +631,12 @@ export const api = {
     const query = params.toString();
     return request<Overview>(`/overview${query ? `?${query}` : ""}`);
   },
+  cursorAccounts: () => request<CursorAccountsView>("/accounts"),
+  updateLocalCursorAccount: (input: LocalCursorAccountInput) => request<CursorAccountsView>("/accounts/local", { method: "PUT", body: JSON.stringify(input) }),
+  captureCursorAccount: () => request<CursorAccountsView>("/accounts/capture", { method: "POST" }),
+  activateLocalCursorAccount: () => request<CursorAccountsView>("/accounts/local/activate", { method: "POST" }),
+  activateCursorAccount: (accountId: string) => request<CursorAccountsView>(`/accounts/${encodeURIComponent(accountId)}/activate`, { method: "POST" }),
+  deleteCursorAccount: (accountId: string) => request<CursorAccountsView>(`/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" }),
   cursorHarness: () => request<CursorHarnessStatus>("/harness/cursor/status"),
   cursorPatchStatus: () => request<CursorPatchStatus>("/harness/cursor/patch"),
   applyCursorPatch: () => request<CursorPatchStatus>("/harness/cursor/patch", { method: "POST" }),

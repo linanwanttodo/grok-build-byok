@@ -1,4 +1,5 @@
 //! Exposes the local persistence interface.
+mod accounts;
 mod aliases;
 mod cas;
 mod checkpoints;
@@ -17,6 +18,7 @@ mod storage;
 mod tool_rounds;
 mod writer;
 
+pub use accounts::*;
 pub use cas::*;
 pub(crate) use cursor_traces::BufferedCursorTraceChunk;
 pub(crate) use llm_calls::{BufferedLlmChunk, ContextUsageAnchor};

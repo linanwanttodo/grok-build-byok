@@ -1,5 +1,5 @@
 //! Exposes the local desktop application integration.
-mod account;
+pub(crate) mod account;
 mod agent_tls;
 mod ca;
 pub(crate) mod composer_state;
@@ -280,6 +280,18 @@ impl CursorHarness {
             self.ensure_proxy().await?;
             return Ok(());
         }
+        // Signing out deletes the account rows without touching the proxy
+        // settings, so a stopped Cursor must be given the local account back
+        // before it starts with a login wall.
+        if !process::cursor_running().await.unwrap_or(true) {
+            if let Ok(profile) = self.inner.store.local_cursor_account().await {
+                if let Err(error) =
+                    account::inject_if_missing(&self.inner.state_db_path, &profile).await
+                {
+                    tracing::warn!(%error, "failed to restore the local Cursor account");
+                }
+            }
+        }
         if let Some(proxy_url) = proxy_url {
             if !settings::settings_match(&self.inner.settings_path, &proxy_url)? {
                 // Serialize with `disable()` (which stops and clears settings
@@ -337,6 +349,13 @@ impl CursorHarness {
         if !matches!(self.inner.ca.state()?, CaState::Ready) {
             tracing::info!("Cursor takeover is enabled but the local CA is not ready");
             return Ok(());
+        }
+        if let Ok(profile) = self.inner.store.local_cursor_account().await {
+            if let Err(error) =
+                account::inject_if_missing(&self.inner.state_db_path, &profile).await
+            {
+                tracing::warn!(%error, "failed to restore the local Cursor account at startup");
+            }
         }
         let previous_proxy_url = settings::proxy_url(&self.inner.settings_path).unwrap_or(None);
         self.ensure_proxy().await?;
@@ -554,6 +573,10 @@ impl CursorHarness {
         if let Err(error) = self.sync_model_cache().await {
             tracing::warn!(%error, "failed to sync Cursor model cache before restart");
         }
+        let profile = self.inner.store.local_cursor_account().await?;
+        if let Err(error) = account::inject_if_missing(&self.inner.state_db_path, &profile).await {
+            tracing::warn!(%error, "failed to restore the local Cursor account before restart");
+        }
         if let Err(error) = process::launch_cursor_with_backend(&service_url).await {
             crate::diagnostics::capture_process_error("launch_cursor", &error);
             return Err(error);
@@ -715,7 +738,8 @@ impl CursorHarness {
     }
 
     async fn apply_cursor_configuration(&self, proxy_url: &str) -> Result<()> {
-        account::inject_if_missing(&self.inner.state_db_path).await?;
+        let profile = self.inner.store.local_cursor_account().await?;
+        account::inject_if_missing(&self.inner.state_db_path, &profile).await?;
         settings::write_proxy_settings(&self.inner.settings_path, proxy_url)
     }
 }

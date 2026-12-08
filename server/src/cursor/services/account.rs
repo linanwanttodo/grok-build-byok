@@ -7,12 +7,11 @@ use axum::{
 use prost::Message;
 use serde_json::Value;
 
-use crate::{api::cursor::proxy, local_app, Result};
+use crate::{api::cursor::proxy, local_app, store::Store, Result};
 
 use super::entitlement::FreeEntitlementCache;
 
-const LOCAL_AUTH_ID: &str = "cursor-local-user";
-const LOCAL_EMAIL: &str = "cursor@ai.com";
+use local_app::account::LOCAL_AUTH_ID;
 const LOCAL_ULTRA_PLAN_INCLUDED_CENTS: i32 = 20_000;
 
 #[derive(Clone, PartialEq, Message)]
@@ -149,12 +148,14 @@ struct UsageLimitPolicyStatus {
 struct Empty {}
 
 pub async fn get_email(
+    Extension(store): Extension<Store>,
     Extension(upstream): Extension<proxy::CursorProxy>,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
+    let profile = store.local_cursor_account().await?;
     local_or_forward(upstream, request, || {
         proto(GetEmailResponse {
-            email: LOCAL_EMAIL.into(),
+            email: profile.email,
             sign_up_type: 3,
         })
     })
@@ -162,40 +163,52 @@ pub async fn get_email(
 }
 
 pub async fn get_user_meta(
+    Extension(store): Extension<Store>,
     Extension(upstream): Extension<proxy::CursorProxy>,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
+    let profile = store.local_cursor_account().await?;
     local_or_forward(upstream, request, || {
         proto(GetUserMetaResponse {
-            email: LOCAL_EMAIL.into(),
+            email: profile.email,
             sign_up_type: 3,
             user_id: 1,
             workos_id: None,
-            profile_picture_url: None,
+            profile_picture_url: profile.avatar_url,
         })
     })
     .await
 }
 
 pub async fn get_me(
+    Extension(store): Extension<Store>,
     Extension(upstream): Extension<proxy::CursorProxy>,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
+    let profile = store.local_cursor_account().await?;
+    let (first_name, last_name) = split_display_name(&profile.display_name);
     local_or_forward(upstream, request, || {
         proto(GetMeResponse {
             auth_id: LOCAL_AUTH_ID.into(),
             user_id: 1,
-            email: Some(LOCAL_EMAIL.into()),
-            first_name: Some("Cursor".into()),
-            last_name: Some("Local".into()),
+            email: Some(profile.email),
+            first_name: Some(first_name),
+            last_name,
             created_at: Some(chrono::Utc::now().to_rfc3339()),
             is_enterprise_user: Some(false),
             email_domain_type: Some("personal".into()),
             country: Some("US".into()),
-            profile_picture_url: None,
+            profile_picture_url: profile.avatar_url,
         })
     })
     .await
+}
+
+fn split_display_name(display_name: &str) -> (String, Option<String>) {
+    let mut parts = display_name.trim().splitn(2, ' ');
+    let first = parts.next().unwrap_or_default().to_string();
+    let last = parts.next().map(str::trim).filter(|last| !last.is_empty());
+    (first, last.map(str::to_string))
 }
 
 pub async fn get_teams(

@@ -1,4 +1,5 @@
 //! Exposes the local control API.
+mod accounts;
 mod aliases;
 mod app_api;
 mod calls;
@@ -15,7 +16,7 @@ use axum::{
     body::{to_bytes, Body},
     extract::State,
     http::{header, header::CONTENT_TYPE, HeaderValue, Method, Request, Response, StatusCode},
-    routing::{any, get, post, put},
+    routing::{any, delete, get, post, put},
     Router,
 };
 use tower_http::{
@@ -261,6 +262,27 @@ pub fn api_router(service: ControlService) -> Router {
         .route(
             "/__byok-api__/api/settings/auto-review",
             get(settings::get_auto_review).put(settings::update_auto_review),
+        )
+        .route("/__byok-api__/api/accounts", get(accounts::list))
+        .route(
+            "/__byok-api__/api/accounts/local",
+            put(accounts::update_local),
+        )
+        .route(
+            "/__byok-api__/api/accounts/local/activate",
+            post(accounts::activate_local),
+        )
+        .route(
+            "/__byok-api__/api/accounts/capture",
+            post(accounts::capture),
+        )
+        .route(
+            "/__byok-api__/api/accounts/{account_id}/activate",
+            post(accounts::activate),
+        )
+        .route(
+            "/__byok-api__/api/accounts/{account_id}",
+            delete(accounts::delete),
         )
         .route(
             "/__byok-api__/api/harness/cursor/status",

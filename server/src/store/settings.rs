@@ -22,6 +22,7 @@ const CURSOR_VERSION_KEY: &str = "cursor_version";
 const REDACT_ENABLED_KEY: &str = "redact_enabled";
 const STATSIG_CACHE_KEY: &str = "statsig_cache";
 const AUTO_ROUTING_KEY: &str = "auto_routing";
+const LOCAL_CURSOR_ACCOUNT_KEY: &str = "local_cursor_account";
 
 /// Embedded default system prompts for commit message generation.
 pub const DEFAULT_COMMIT_PROMPT_ZH_CN: &str = include_str!("../../prompt/cursor/commit/zh-CN.md");
@@ -35,6 +36,25 @@ pub const DEFAULT_COMPACTION_PERCENT: u8 = 90;
 pub struct PortSettings {
     pub proxy_port: u16,
     pub service_port: u16,
+}
+
+/// Identity the local gateway presents as Cursor's signed-in account.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct LocalCursorAccount {
+    pub display_name: String,
+    pub email: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+impl Default for LocalCursorAccount {
+    fn default() -> Self {
+        Self {
+            display_name: "Cursor Local".into(),
+            email: "cursor@ai.com".into(),
+            avatar_url: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -442,6 +462,32 @@ fn read_proxy_settings(value: &str) -> ProxySettingsSecret {
 }
 
 impl Store {
+    pub async fn local_cursor_account(&self) -> Result<LocalCursorAccount> {
+        let value = sqlx::query_scalar::<_, String>(
+            "SELECT value_json FROM service_settings WHERE setting_key = ?",
+        )
+        .bind(LOCAL_CURSOR_ACCOUNT_KEY)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(value
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_default())
+    }
+
+    pub async fn set_local_cursor_account(&self, account: &LocalCursorAccount) -> Result<()> {
+        let value_json = serde_json::to_string(account)?;
+        let _write = self.writes.lock().await;
+        sqlx::query(
+            "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+        )
+        .bind(LOCAL_CURSOR_ACCOUNT_KEY)
+        .bind(value_json)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn default_model_id(&self) -> Result<Option<String>> {
         let value = sqlx::query_scalar::<_, String>(
             "SELECT value_json FROM service_settings WHERE setting_key = ?",

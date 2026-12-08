@@ -5,6 +5,7 @@ import { MessageProvider } from "./shared/ui/MessageProvider";
 import { useMessage } from "./shared/ui/message";
 import { AppFrame } from "./shell/AppFrame";
 import { AppLayout } from "./shell/AppLayout";
+import { AccountsPage } from "./features/accounts/AccountsPage";
 import { AliasesPage } from "./features/aliases/AliasesPage";
 import { CallsPage } from "./features/calls/CallsPage";
 import { CallDetailsPage } from "./features/calls/CallDetailsPage";
@@ -31,6 +32,7 @@ export function App() {
               <Route path="calls" element={<CallsPage />} />
               <Route path="aliases" element={<AliasesPage />} />
               <Route path="harness/cursor" element={<CursorSettingsPage />} />
+              <Route path="accounts" element={<AccountsPage />} />
               <Route path="plugins" element={<PluginManagementPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="diagnostics" element={<DiagnosticsPage />} />

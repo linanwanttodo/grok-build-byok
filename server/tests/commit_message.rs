@@ -35,8 +35,12 @@ async fn commit_router(
     )
     .unwrap();
     let clients = NetworkClients::new(store.clone());
-    let registry = TransportRegistry::new(store, Arc::new(provider), PromptCompiler::new(assets));
-    cursor::routers(registry, clients).unwrap().main
+    let registry = TransportRegistry::new(
+        store.clone(),
+        Arc::new(provider),
+        PromptCompiler::new(assets),
+    );
+    cursor::routers(registry, clients, store).unwrap().main
 }
 
 fn model_input(model_id: &str) -> ModelConfigInput {

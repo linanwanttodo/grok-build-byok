@@ -53,10 +53,11 @@ pub struct CursorRouters {
 pub fn routers(
     registry: TransportRegistry,
     clients: crate::network::NetworkClients,
+    store: crate::store::Store,
 ) -> Result<CursorRouters> {
     let proxy = CursorProxy::cursor(clients.clone());
     let knowledge = knowledge::KnowledgeService::managed()?;
-    let (main, inference) = router_with_proxy(registry.clone(), proxy.clone(), knowledge);
+    let (main, inference) = router_with_proxy(registry.clone(), proxy.clone(), knowledge, store);
     Ok(CursorRouters {
         main,
         agent: run_http2::router(registry, clients, (*inference).clone(), proxy),
@@ -67,6 +68,7 @@ fn router_with_proxy(
     registry: TransportRegistry,
     proxy: CursorProxy,
     knowledge_service: knowledge::KnowledgeService,
+    store: crate::store::Store,
 ) -> (Router, Arc<InferenceService>) {
     let free_entitlements = FreeEntitlementCache::default();
     let official_catalog = OfficialCatalog::new();
@@ -251,6 +253,7 @@ fn router_with_proxy(
         .method_not_allowed_fallback(proxy::forward)
         .layer(axum::middleware::from_fn(native_origin_gate))
         .layer(Extension(proxy))
+        .layer(Extension(store))
         .layer(Extension(knowledge_service))
         .layer(Extension(free_entitlements))
         .layer(Extension(inference_service.clone()))

@@ -5,7 +5,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::json;
 use sqlx::{Connection, Row, SqliteConnection};
 
-use crate::{Error, Result};
+use crate::{store::LocalCursorAccount, Error, Result};
 
 const EMAIL: &str = "cursor@ai.com";
 const SIGN_UP_TYPE: &str = "Google";
@@ -13,59 +13,150 @@ const SUBJECT: &str = "cursor-local-user";
 const MEMBERSHIP_TYPE: &str = "ultra";
 const SUBSCRIPTION_STATUS: &str = "active";
 
-pub(super) async fn inject_if_missing(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(true);
-    let mut connection = SqliteConnection::connect_with(&options).await?;
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)",
-    )
-    .execute(&mut connection)
-    .await?;
+/// The identity the local account presents; it is also the JWT subject that
+/// Cursor keys per-user local state with.
+pub(crate) const LOCAL_AUTH_ID: &str = SUBJECT;
 
-    let token = local_token()?;
-    let account = sqlx::query("SELECT CAST(value AS TEXT) AS value FROM ItemTable WHERE key = ?")
-        .bind("cursorAuth/accessToken")
-        .fetch_optional(&mut connection)
-        .await?;
-    if account.is_some_and(|row| {
-        row.try_get::<String, _>("value")
-            .is_ok_and(|value| !value.trim().is_empty() && value != token)
-    }) {
-        return Ok(());
-    }
+/// What the Cursor state database says the client is currently signed in as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SignIn {
+    SignedOut,
+    Local,
+    Official(OfficialSignIn),
+}
 
-    let values = [
-        ("cursorAuth/accessToken", token.as_str()),
-        ("cursorAuth/refreshToken", token.as_str()),
-        ("cursorAuth/cachedEmail", EMAIL),
-        ("cursorAuth/cachedSignUpType", SIGN_UP_TYPE),
-        ("cursorAuth/stripeMembershipAuthId", SUBJECT),
-        ("cursorAuth/stripeMembershipType", MEMBERSHIP_TYPE),
-        ("cursorAuth/stripeSubscriptionStatus", SUBSCRIPTION_STATUS),
-    ];
-    let mut transaction = connection.begin().await?;
-    for (key, value) in values {
-        sqlx::query("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?, ?)")
-            .bind(key)
-            .bind(value)
-            .execute(&mut *transaction)
-            .await?;
+/// Credentials of a previously captured official Cursor account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OfficialSignIn {
+    pub account_id: String,
+    pub display_name: String,
+    pub email: String,
+    pub avatar_url: Option<String>,
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub sign_up_type: Option<String>,
+    pub scoped_profile: Option<String>,
+}
+
+/// Injects the local account when the client is signed out of an official
+/// account; an official token in place is left untouched.
+pub(crate) async fn inject_if_missing(path: &Path, profile: &LocalCursorAccount) -> Result<()> {
+    let mut connection = connect(path).await?;
+    if let Some(token) = stored_value(&mut connection, "cursorAuth/accessToken").await? {
+        if !token.trim().is_empty() && token != local_token()? {
+            return Ok(());
+        }
     }
-    transaction.commit().await?;
+    write_local_rows(&mut connection, profile).await?;
     tracing::info!(
-        email = EMAIL,
+        email = %profile.email,
         subject = SUBJECT,
         "injected local Cursor account"
     );
     Ok(())
 }
 
+/// Replaces whatever account the client has with the local one.
+pub(crate) async fn activate_local(path: &Path, profile: &LocalCursorAccount) -> Result<()> {
+    let mut connection = connect(path).await?;
+    write_local_rows(&mut connection, profile).await?;
+    Ok(())
+}
+
+/// Replaces the client's account state with a captured official account.
+pub(crate) async fn activate_official(
+    path: &Path,
+    account: &crate::store::SavedCursorAccount,
+) -> Result<()> {
+    let mut connection = connect(path).await?;
+    let mut transaction = connection.begin().await?;
+    let rows = [
+        (
+            "cursorAuth/accessToken",
+            Some(account.access_token.as_str()),
+        ),
+        ("cursorAuth/refreshToken", account.refresh_token.as_deref()),
+        ("cursorAuth/cachedEmail", Some(account.email.as_str())),
+        (
+            "cursorAuth/cachedSignUpType",
+            account.sign_up_type.as_deref(),
+        ),
+        (
+            "cursorAuth/cachedScopedProfile",
+            account.scoped_profile.as_deref(),
+        ),
+    ];
+    for (key, value) in rows {
+        match value {
+            Some(value) => {
+                sqlx::query("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?, ?)")
+                    .bind(key)
+                    .bind(value)
+                    .execute(&mut *transaction)
+                    .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM ItemTable WHERE key = ?")
+                    .bind(key)
+                    .execute(&mut *transaction)
+                    .await?;
+            }
+        }
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Reads the account the client is currently signed in as.
+pub(crate) async fn read_sign_in(path: &Path) -> Result<SignIn> {
+    if !path.exists() {
+        return Ok(SignIn::SignedOut);
+    }
+    let mut connection = connect(path).await?;
+    let Some(token) = stored_value(&mut connection, "cursorAuth/accessToken").await? else {
+        return Ok(SignIn::SignedOut);
+    };
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Ok(SignIn::SignedOut);
+    }
+    if token == local_token()? {
+        return Ok(SignIn::Local);
+    }
+    let email = stored_value(&mut connection, "cursorAuth/cachedEmail")
+        .await?
+        .unwrap_or_default();
+    let scoped_profile = stored_value(&mut connection, "cursorAuth/cachedScopedProfile").await?;
+    let profile: Option<serde_json::Value> = scoped_profile
+        .as_deref()
+        .and_then(|value| serde_json::from_str(value).ok());
+    let field = |name: &str| {
+        profile
+            .as_ref()
+            .and_then(|profile| profile.get(name))
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let account_id = field("authId").unwrap_or_else(|| email.clone());
+    Ok(SignIn::Official(OfficialSignIn {
+        account_id,
+        display_name: field("displayName").unwrap_or_default(),
+        email,
+        avatar_url: field("pictureUrl"),
+        access_token: token,
+        refresh_token: stored_value(&mut connection, "cursorAuth/refreshToken").await?,
+        sign_up_type: stored_value(&mut connection, "cursorAuth/cachedSignUpType").await?,
+        scoped_profile,
+    }))
+}
+
 pub(crate) fn state_db_path() -> Result<PathBuf> {
+    // Integration tests point this at a temporary database; production always
+    // resolves the user's Cursor state.
+    if let Some(path) = std::env::var_os("AGENT_CONTROL_CURSOR_STATE_DB") {
+        return Ok(PathBuf::from(path));
+    }
     let home = dirs::home_dir()
         .ok_or_else(|| Error::Config("cannot resolve user home directory".into()))?;
     match std::env::consts::OS {
@@ -123,19 +214,193 @@ pub(super) fn local_token() -> Result<String> {
     Ok(format!("{header}.{payload}.{SUBJECT}"))
 }
 
+async fn connect(path: &Path) -> Result<SqliteConnection> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true);
+    let mut connection = SqliteConnection::connect_with(&options).await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)",
+    )
+    .execute(&mut connection)
+    .await?;
+    Ok(connection)
+}
+
+async fn stored_value(connection: &mut SqliteConnection, key: &str) -> Result<Option<String>> {
+    let row = sqlx::query("SELECT CAST(value AS TEXT) AS value FROM ItemTable WHERE key = ?")
+        .bind(key)
+        .fetch_optional(connection)
+        .await?;
+    Ok(row.and_then(|row| row.try_get::<String, _>("value").ok()))
+}
+
+async fn write_local_rows(
+    connection: &mut SqliteConnection,
+    profile: &LocalCursorAccount,
+) -> Result<()> {
+    let token = local_token()?;
+    let scoped_profile = json!({
+        "authId": SUBJECT,
+        "displayName": profile.display_name,
+        "pictureUrl": profile.avatar_url,
+    })
+    .to_string();
+    let values = [
+        ("cursorAuth/accessToken", token.clone()),
+        ("cursorAuth/refreshToken", token),
+        ("cursorAuth/cachedEmail", profile.email.clone()),
+        ("cursorAuth/cachedSignUpType", SIGN_UP_TYPE.to_string()),
+        ("cursorAuth/cachedScopedProfile", scoped_profile),
+        ("cursorAuth/stripeMembershipAuthId", SUBJECT.to_string()),
+        (
+            "cursorAuth/stripeMembershipType",
+            MEMBERSHIP_TYPE.to_string(),
+        ),
+        (
+            "cursorAuth/stripeSubscriptionStatus",
+            SUBSCRIPTION_STATUS.to_string(),
+        ),
+    ];
+    let mut transaction = connection.begin().await?;
+    for (key, value) in values {
+        sqlx::query("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?, ?)")
+            .bind(key)
+            .bind(value)
+            .execute(&mut *transaction)
+            .await?;
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn profile() -> LocalCursorAccount {
+        LocalCursorAccount {
+            display_name: "Local Dev".into(),
+            email: "dev@local.test".into(),
+            avatar_url: Some("https://example.com/avatar.png".into()),
+        }
+    }
+
+    fn saved_account() -> crate::store::SavedCursorAccount {
+        crate::store::SavedCursorAccount {
+            account_id: "github|1".into(),
+            display_name: "Official".into(),
+            email: "official@x.com".into(),
+            avatar_url: Some("https://example.com/o.png".into()),
+            access_token: "official-token".into(),
+            refresh_token: Some("official-refresh".into()),
+            sign_up_type: Some("Google".into()),
+            scoped_profile: Some(
+                json!({
+                    "authId": "github|1",
+                    "displayName": "Official",
+                    "pictureUrl": "https://example.com/o.png",
+                })
+                .to_string(),
+            ),
+            created_at_ms: 0,
+            last_used_at_ms: 0,
+        }
+    }
+
+    async fn state(path: &Path) -> SqliteConnection {
+        SqliteConnection::connect(&format!("sqlite:{}", path.display()))
+            .await
+            .unwrap()
+    }
+
+    async fn value(path: &Path, key: &str) -> Option<String> {
+        let mut connection = state(path).await;
+        stored_value(&mut connection, key).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn injection_writes_the_editable_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        inject_if_missing(&path, &profile()).await.unwrap();
+
+        assert_eq!(
+            value(&path, "cursorAuth/cachedEmail").await.as_deref(),
+            Some("dev@local.test")
+        );
+        let scoped = value(&path, "cursorAuth/cachedScopedProfile")
+            .await
+            .unwrap();
+        let scoped: serde_json::Value = serde_json::from_str(&scoped).unwrap();
+        assert_eq!(scoped["authId"], json!(SUBJECT));
+        assert_eq!(scoped["displayName"], json!("Local Dev"));
+        assert_eq!(
+            scoped["pictureUrl"],
+            json!("https://example.com/avatar.png")
+        );
+        assert!(matches!(read_sign_in(&path).await.unwrap(), SignIn::Local));
+    }
+
+    #[tokio::test]
+    async fn an_official_token_is_never_overwritten_by_injection() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        activate_official(&path, &saved_account()).await.unwrap();
+
+        inject_if_missing(&path, &profile()).await.unwrap();
+        assert_eq!(
+            value(&path, "cursorAuth/accessToken").await.as_deref(),
+            Some("official-token")
+        );
+        assert_eq!(
+            value(&path, "cursorAuth/cachedEmail").await.as_deref(),
+            Some("official@x.com")
+        );
+    }
+
+    #[tokio::test]
+    async fn signing_out_is_repaired_by_reinjection() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        inject_if_missing(&path, &profile()).await.unwrap();
+
+        let mut connection = state(&path).await;
+        for key in ["cursorAuth/accessToken", "cursorAuth/refreshToken"] {
+            sqlx::query("DELETE FROM ItemTable WHERE key = ?")
+                .bind(key)
+                .execute(&mut connection)
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE ItemTable SET value = '' WHERE key = ?")
+            .bind("cursorAuth/cachedEmail")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        drop(connection);
+
+        inject_if_missing(&path, &profile()).await.unwrap();
+        assert_eq!(
+            value(&path, "cursorAuth/accessToken").await.unwrap(),
+            local_token().unwrap()
+        );
+        assert_eq!(
+            value(&path, "cursorAuth/cachedEmail").await.as_deref(),
+            Some("dev@local.test")
+        );
+    }
 
     #[tokio::test]
     async fn reinjection_repairs_local_membership_cache() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
-        inject_if_missing(&path).await.unwrap();
+        inject_if_missing(&path, &profile()).await.unwrap();
 
-        let mut connection = SqliteConnection::connect(&format!("sqlite:{}", path.display()))
-            .await
-            .unwrap();
+        let mut connection = state(&path).await;
         sqlx::query("UPDATE ItemTable SET value = 'free' WHERE key = ?")
             .bind("cursorAuth/stripeMembershipType")
             .execute(&mut connection)
@@ -148,26 +413,60 @@ mod tests {
             .unwrap();
         drop(connection);
 
-        inject_if_missing(&path).await.unwrap();
-
-        let mut connection = SqliteConnection::connect(&format!("sqlite:{}", path.display()))
-            .await
-            .unwrap();
-        let membership_type: String =
-            sqlx::query_scalar("SELECT CAST(value AS TEXT) FROM ItemTable WHERE key = ?")
-                .bind("cursorAuth/stripeMembershipType")
-                .fetch_one(&mut connection)
+        inject_if_missing(&path, &profile()).await.unwrap();
+        assert_eq!(
+            value(&path, "cursorAuth/stripeMembershipType")
                 .await
-                .unwrap();
-        let membership_auth_id: String =
-            sqlx::query_scalar("SELECT CAST(value AS TEXT) FROM ItemTable WHERE key = ?")
-                .bind("cursorAuth/stripeMembershipAuthId")
-                .fetch_one(&mut connection)
+                .as_deref(),
+            Some(MEMBERSHIP_TYPE)
+        );
+        assert_eq!(
+            value(&path, "cursorAuth/stripeMembershipAuthId")
                 .await
-                .unwrap();
+                .as_deref(),
+            Some(SUBJECT)
+        );
+    }
 
-        assert_eq!(membership_type, MEMBERSHIP_TYPE);
-        assert_eq!(membership_auth_id, SUBJECT);
+    #[tokio::test]
+    async fn official_state_is_readable_for_capture() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        activate_official(&path, &saved_account()).await.unwrap();
+
+        let SignIn::Official(official) = read_sign_in(&path).await.unwrap() else {
+            panic!("expected an official sign-in");
+        };
+        assert_eq!(official.account_id, "github|1");
+        assert_eq!(official.display_name, "Official");
+        assert_eq!(official.email, "official@x.com");
+        assert_eq!(
+            official.avatar_url.as_deref(),
+            Some("https://example.com/o.png")
+        );
+        assert_eq!(official.access_token, "official-token");
+        assert_eq!(official.refresh_token.as_deref(), Some("official-refresh"));
+    }
+
+    #[tokio::test]
+    async fn activating_local_replaces_an_official_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        activate_official(&path, &saved_account()).await.unwrap();
+
+        activate_local(&path, &profile()).await.unwrap();
+        assert!(matches!(read_sign_in(&path).await.unwrap(), SignIn::Local));
+        assert_eq!(
+            value(&path, "cursorAuth/cachedEmail").await.as_deref(),
+            Some("dev@local.test")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_state_database_reads_as_signed_out() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("empty.vscdb");
+        assert_eq!(read_sign_in(&path).await.unwrap(), SignIn::SignedOut);
     }
 
     #[test]

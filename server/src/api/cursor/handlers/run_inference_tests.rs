@@ -779,12 +779,16 @@ fn router(store: crate::store::Store, provider: FakeProvider) -> (tempfile::Temp
     )
     .unwrap();
     let clients = NetworkClients::new(store.clone());
-    let registry = TransportRegistry::new(store, Arc::new(provider), PromptCompiler::new(assets));
+    let registry = TransportRegistry::new(
+        store.clone(),
+        Arc::new(provider),
+        PromptCompiler::new(assets),
+    );
     let proxy = CursorProxy::cursor(clients);
     let knowledge = KnowledgeService::with_root(directory.path().join("rules")).unwrap();
     (
         directory,
-        super::router_with_proxy(registry, proxy, knowledge).0,
+        super::router_with_proxy(registry, proxy, knowledge, store).0,
     )
 }
 
@@ -855,6 +859,7 @@ struct Rig {
     clients: NetworkClients,
     proxy: CursorProxy,
     knowledge: KnowledgeService,
+    store: Store,
 }
 
 fn rig(store: Store, provider: FakeProvider, upstream: String) -> Rig {
@@ -869,9 +874,14 @@ fn rig(store: Store, provider: FakeProvider, upstream: String) -> Rig {
     Rig {
         proxy: CursorProxy::with_upstream(clients.clone(), upstream),
         clients,
-        registry: TransportRegistry::new(store, Arc::new(provider), PromptCompiler::new(assets)),
+        registry: TransportRegistry::new(
+            store.clone(),
+            Arc::new(provider),
+            PromptCompiler::new(assets),
+        ),
         knowledge: KnowledgeService::with_root(directory.path().join("rules")).unwrap(),
         directory,
+        store,
     }
 }
 
@@ -881,7 +891,8 @@ fn router_with_upstream(
     upstream: String,
 ) -> (tempfile::TempDir, axum::Router, Arc<InferenceService>) {
     let rig = rig(store, provider, upstream);
-    let (router, inference) = super::router_with_proxy(rig.registry, rig.proxy, rig.knowledge);
+    let (router, inference) =
+        super::router_with_proxy(rig.registry, rig.proxy, rig.knowledge, rig.store);
     (rig.directory, router, inference)
 }
 
@@ -891,8 +902,12 @@ async fn agent_listener_serves_run_inference_locally() {
     let model = store.create_model(&model_input()).await.unwrap();
     let (upstream, hits, _server) = start_mock_upstream().await;
     let rig = rig(store, FakeProvider::default(), upstream);
-    let (_main, inference) =
-        super::router_with_proxy(rig.registry.clone(), rig.proxy.clone(), rig.knowledge);
+    let (_main, inference) = super::router_with_proxy(
+        rig.registry.clone(),
+        rig.proxy.clone(),
+        rig.knowledge,
+        rig.store.clone(),
+    );
     let agent = crate::api::cursor::run_http2::router(
         rig.registry,
         rig.clients,

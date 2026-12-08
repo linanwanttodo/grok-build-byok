@@ -146,6 +146,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 76,
+          "column": 83
+        },
+        {
           "file": "features/aliases/AliasesPage.tsx",
           "line": 158,
           "column": 71
@@ -515,7 +520,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 43,
+          "line": 44,
           "column": 50
         }
       ]
@@ -747,6 +752,18 @@
         }
       ]
     },
+    "134e0c6295f0fbfb": {
+      "source": "保存当前登录",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 126,
+          "column": 11
+        }
+      ]
+    },
     "13a494f82d7f26df": {
       "source": "开启外部 API",
       "kind": "text",
@@ -848,7 +865,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 70,
+          "line": 71,
           "column": 21
         }
       ]
@@ -1104,6 +1121,23 @@
         }
       ]
     },
+    "1bb1e785ad5a8608": {
+      "source": "当前账号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 62,
+          "column": 156
+        },
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 173,
+          "column": 55
+        }
+      ]
+    },
     "1bb84fad1cdcdb5e": {
       "source": "Auto 路由",
       "kind": "text",
@@ -1277,6 +1311,18 @@
           "file": "features/models/CursorSettingsPage.tsx",
           "line": 608,
           "column": 89
+        }
+      ]
+    },
+    "2108f4a97567eadd": {
+      "source": "已移除保存的账号；如需恢复，在 Cursor 登录后重新保存。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 145,
+          "column": 21
         }
       ]
     },
@@ -1530,6 +1576,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 65,
+          "column": 122
+        },
+        {
           "file": "features/home/overview/OverviewTimeRangeFilter.tsx",
           "line": 125,
           "column": 105
@@ -1734,6 +1785,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 180,
+          "column": 73
+        },
+        {
           "file": "features/aliases/AliasesPage.tsx",
           "line": 161,
           "column": 71
@@ -1801,6 +1857,23 @@
         }
       ]
     },
+    "311bb313fdeca6aa": {
+      "source": "账号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 151,
+          "column": 30
+        },
+        {
+          "file": "shell/AppLayout.tsx",
+          "line": 40,
+          "column": 47
+        }
+      ]
+    },
     "3260348163d03b8e": {
       "source": "留空保持不变",
       "kind": "text",
@@ -1827,6 +1900,18 @@
           "file": "features/plugins/PluginResourcePanels.tsx",
           "line": 143,
           "column": 64
+        }
+      ]
+    },
+    "34b34eb1b22d7cf7": {
+      "source": "还没有保存过官方账号。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 132,
+          "column": 39
         }
       ]
     },
@@ -2375,7 +2460,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 71,
+          "line": 72,
           "column": 21
         }
       ]
@@ -3097,6 +3182,18 @@
         }
       ]
     },
+    "57adc05c180923df": {
+      "source": "官方账号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 116,
+          "column": 21
+        }
+      ]
+    },
     "587e3c52c1cb90ba": {
       "source": "当前 Cursor 版本无需修复",
       "kind": "text",
@@ -3550,7 +3647,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 698,
+          "line": 678,
           "column": 43
         }
       ]
@@ -3749,7 +3846,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 44,
+          "line": 45,
           "column": 47
         }
       ]
@@ -3868,7 +3965,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 75,
+          "line": 76,
           "column": 67
         }
       ]
@@ -3940,6 +4037,23 @@
         }
       ]
     },
+    "70063a75dd5e4c72": {
+      "source": "头像链接",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 99,
+          "column": 20
+        },
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 103,
+          "column": 27
+        }
+      ]
+    },
     "70b7b39366f09b8f": {
       "source": "直连：TAB 请求原样交给 Cursor 官方服务，使用当前 Cursor 账号。",
       "kind": "text",
@@ -4000,6 +4114,23 @@
         }
       ]
     },
+    "73075237fd0f05f0": {
+      "source": "邮箱",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 91,
+          "column": 20
+        },
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 94,
+          "column": 27
+        }
+      ]
+    },
     "73686cb94d4d6873": {
       "source": "从目录安装",
       "kind": "text",
@@ -4024,12 +4155,12 @@
       "refs": [
         {
           "file": "shared/store/appStore.ts",
-          "line": 225,
+          "line": 242,
           "column": 23
         },
         {
           "file": "shared/store/appStore.ts",
-          "line": 232,
+          "line": 249,
           "column": 25
         }
       ]
@@ -4154,7 +4285,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 693,
+          "line": 673,
           "column": 43
         }
       ]
@@ -4269,7 +4400,7 @@
       "refs": [
         {
           "file": "App.tsx",
-          "line": 68,
+          "line": 70,
           "column": 21
         }
       ]
@@ -4368,7 +4499,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 623,
+          "line": 597,
           "column": 21
         }
       ]
@@ -4382,6 +4513,18 @@
           "file": "features/settings/AutoReviewSettingsCard.tsx",
           "line": 178,
           "column": 22
+        }
+      ]
+    },
+    "815549e665e8fe85": {
+      "source": "这个账号不需要登录即可使用 Cursor；名称、邮箱和头像只影响 Cursor 里的本地账号展示。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 112,
+          "column": 35
         }
       ]
     },
@@ -4543,7 +4686,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 75,
+          "line": 76,
           "column": 54
         }
       ]
@@ -4753,7 +4896,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 86,
+          "line": 87,
           "column": 20
         }
       ]
@@ -4796,6 +4939,30 @@
           "file": "features/models/CursorModelEditor.tsx",
           "line": 157,
           "column": 76
+        }
+      ]
+    },
+    "8e6a98efe857bacc": {
+      "source": "本地账号已保存，重启 Cursor 后完全生效。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 49,
+          "column": 15
+        }
+      ]
+    },
+    "8f01b377b21c1760": {
+      "source": "已切换到本地账号，重启 Cursor 后生效。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 72,
+          "column": 23
         }
       ]
     },
@@ -4990,7 +5157,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 74,
+          "line": 75,
           "column": 21
         }
       ]
@@ -5476,6 +5643,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 66,
+          "column": 123
+        },
+        {
           "file": "features/models/CursorSettingsPage.tsx",
           "line": 557,
           "column": 432
@@ -5783,6 +5955,16 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 83,
+          "column": 20
+        },
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 86,
+          "column": 27
+        },
+        {
           "file": "features/calls/CallDetails.tsx",
           "line": 26,
           "column": 6
@@ -5859,7 +6041,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 671,
+          "line": 651,
           "column": 43
         }
       ]
@@ -6008,12 +6190,12 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 100,
+          "line": 101,
           "column": 104
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 100,
+          "line": 101,
           "column": 165
         }
       ]
@@ -6680,6 +6862,18 @@
         }
       ]
     },
+    "c69dc86acdfaa524": {
+      "source": "已保存当前登录的官方账号。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 123,
+          "column": 21
+        }
+      ]
+    },
     "c6af4503136c6f88": {
       "source": "Cursor 的两个协议开关 cursor.general.disableHttp2 和 cursor.general.disableHttp1SSE 都必须保持默认 false。打开它们会让 Agent 绕过本地后端，直接报 Unknown model ID。",
       "kind": "text",
@@ -7094,7 +7288,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 82,
+          "line": 83,
           "column": 59
         }
       ]
@@ -7270,6 +7464,18 @@
         }
       ]
     },
+    "d5765bd9878e84f8": {
+      "source": "本地免登录账号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 62,
+          "column": 88
+        }
+      ]
+    },
     "d579543c7fdbbc35": {
       "source": "按提示输入系统密码，等待证书安装完成。",
       "kind": "text",
@@ -7440,7 +7646,7 @@
       "refs": [
         {
           "file": "shell/AppLayout.tsx",
-          "line": 49,
+          "line": 50,
           "column": 54
         }
       ]
@@ -7691,7 +7897,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 40,
+          "line": 41,
           "column": 29
         }
       ]
@@ -8032,6 +8238,18 @@
         }
       ]
     },
+    "e7a016b51375fe75": {
+      "source": "已切换账号，重启 Cursor 后生效。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 140,
+          "column": 21
+        }
+      ]
+    },
     "e825a2a42c22380e": {
       "source": "模型类型",
       "kind": "text",
@@ -8298,6 +8516,30 @@
         }
       ]
     },
+    "eff514b8b83f29ff": {
+      "source": "切换",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 179,
+          "column": 79
+        }
+      ]
+    },
+    "f45693756c147bc6": {
+      "source": "Cursor 当前未登录。在 Cursor 里登录官方账号后，回到这里点击“保存当前登录”即可加入列表。",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 130,
+          "column": 63
+        }
+      ]
+    },
     "f4694c46b1e19602": {
       "source": "最终请求类型",
       "kind": "text",
@@ -8443,7 +8685,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 42,
+          "line": 43,
           "column": 46
         }
       ]
@@ -8676,6 +8918,18 @@
         }
       ]
     },
+    "fba914146afaaa82": {
+      "source": "切换到此账号",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 75,
+          "column": 15
+        }
+      ]
+    },
     "fbe8778fa8b9bab5": {
       "source": "需要先初始化本地 CA",
       "kind": "text",
@@ -8741,6 +8995,18 @@
           "file": "shared/ui/Select.tsx",
           "line": 142,
           "column": 90
+        }
+      ]
+    },
+    "fd309a83a111abe6": {
+      "source": "重启 Cursor",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 127,
+          "column": 99
         }
       ]
     },
@@ -8852,7 +9118,7 @@
         },
         {
           "file": "shell/AppLayout.tsx",
-          "line": 41,
+          "line": 42,
           "column": 47
         }
       ]
@@ -8874,6 +9140,11 @@
       "kind": "text",
       "placeholders": [],
       "refs": [
+        {
+          "file": "features/accounts/AccountsPage.tsx",
+          "line": 66,
+          "column": 111
+        },
         {
           "file": "features/plugins/PluginSystemPromptPanel.tsx",
           "line": 69,
