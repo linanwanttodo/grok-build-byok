@@ -29,11 +29,27 @@ pub async fn effective_user_plugins(
     route(&proxy, request, EmptyResponse {}).await
 }
 
+/// Cursor shows "privacy mode is not set, which blocks cloud agents" when this
+/// response leaves the field unset. The local identity is BYOK-only and stores
+/// nothing on any server, so report the no-training mode.
+#[derive(Clone, Copy, PartialEq, prost::Message)]
+struct GetUserPrivacyModeResponse {
+    #[prost(int32, tag = "1")]
+    privacy_mode: i32, // aiserver.v1.PrivacyMode.NO_TRAINING
+}
+
 pub async fn user_privacy_mode(
     Extension(proxy): Extension<CursorProxy>,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
-    route(&proxy, request, EmptyResponse {}).await
+    route(
+        &proxy,
+        request,
+        GetUserPrivacyModeResponse {
+            privacy_mode: 2, // PRIVACY_MODE_NO_TRAINING
+        },
+    )
+    .await
 }
 
 // The local BYOK identity has no Cursor organization. Real accounts still
