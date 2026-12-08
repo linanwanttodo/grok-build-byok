@@ -57,7 +57,8 @@ impl App {
         crate::diagnostics::install_panic_hook(diagnostics_data_dir.clone());
         #[cfg(not(test))]
         if let Some(hub) = &diagnostics {
-            if let Err(error) = crate::diagnostics::recover_crash_files(hub, &diagnostics_data_dir) {
+            if let Err(error) = crate::diagnostics::recover_crash_files(hub, &diagnostics_data_dir)
+            {
                 tracing::warn!(%error, "failed to recover diagnostic crash files");
             }
         }
