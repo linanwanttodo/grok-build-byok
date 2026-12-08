@@ -282,13 +282,20 @@ impl CursorHarness {
         }
         // Signing out deletes the account rows without touching the proxy
         // settings, so a stopped Cursor must be given the local account back
-        // before it starts with a login wall.
+        // before it starts with a login wall. Only a missing session is
+        // repaired here; an intact local session needs no rewrite every tick.
         if !process::cursor_running().await.unwrap_or(true) {
-            if let Ok(profile) = self.inner.store.local_cursor_account().await {
-                if let Err(error) =
-                    account::inject_if_missing(&self.inner.state_db_path, &profile).await
-                {
-                    tracing::warn!(%error, "failed to restore the local Cursor account");
+            let signed_out = matches!(
+                account::read_sign_in(&self.inner.state_db_path).await,
+                Ok(account::SignIn::SignedOut)
+            );
+            if signed_out {
+                if let Ok(profile) = self.inner.store.local_cursor_account().await {
+                    if let Err(error) =
+                        account::inject_if_missing(&self.inner.state_db_path, &profile).await
+                    {
+                        tracing::warn!(%error, "failed to restore the local Cursor account");
+                    }
                 }
             }
         }

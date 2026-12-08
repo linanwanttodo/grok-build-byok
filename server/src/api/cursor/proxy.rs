@@ -117,6 +117,35 @@ pub(crate) async fn forward_to_service(
     forward_request(proxy, request, Some(service_url)).await
 }
 
+fn local_account_fallback(path: &str, headers: &axum::http::HeaderMap) -> Response<Body> {
+    let request_content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    tracing::debug!(path, "local account request answered locally");
+    let (content_type, body) = if request_content_type.contains("json") {
+        (
+            axum::http::HeaderValue::from_static("application/json"),
+            Body::from("{}"),
+        )
+    } else if path.starts_with("/aiserver.") || path.starts_with("/agent.") {
+        (
+            axum::http::HeaderValue::from_static("application/proto"),
+            Body::empty(),
+        )
+    } else {
+        (
+            axum::http::HeaderValue::from_static("text/plain"),
+            Body::empty(),
+        )
+    };
+    let mut response = Response::new(body);
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, content_type);
+    response
+}
+
 async fn forward_request(
     proxy: &CursorProxy,
     request: Request<Body>,
@@ -133,6 +162,14 @@ async fn forward_request(
         Some(service_url) => format!("{}{}", service_url.trim_end_matches('/'), path),
         None => upstream_url(&parts.headers, &proxy.upstream, &path)?,
     };
+
+    // The local account has no upstream identity: forwarding an unhandled
+    // call with its token makes the real backend answer 401, and Cursor signs
+    // the local session out seconds after boot when that happens. Answer such
+    // calls with an empty default response instead of leaving the machine.
+    if crate::local_app::request_uses_local_cursor_token(&parts.headers) {
+        return Ok(local_account_fallback(&path, &parts.headers));
+    }
 
     let mut headers = parts.headers;
     headers.remove(UPSTREAM_URL_HEADER);
@@ -292,5 +329,44 @@ mod tests {
         ] {
             assert!(!is_agent_host(host), "{host}");
         }
+    }
+}
+
+#[cfg(test)]
+mod local_account_fallback_tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use axum::http::HeaderValue;
+
+    fn headers(content_type: &str) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(content_type).unwrap(),
+        );
+        headers
+    }
+
+    #[tokio::test]
+    async fn grpc_paths_answer_with_an_empty_proto_body() {
+        let response = local_account_fallback(
+            "/aiserver.v1.DashboardService/GetMe",
+            &headers("application/proto"),
+        );
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/proto"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn json_paths_answer_with_an_empty_object() {
+        let response = local_account_fallback("/auth/logout", &headers("application/json"));
+        assert_eq!(response.status(), 200);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&body[..], b"{}");
     }
 }
