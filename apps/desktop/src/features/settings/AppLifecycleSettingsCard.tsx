@@ -18,6 +18,7 @@ import { Select } from "../../shared/ui/Select";
 import { Switch } from "../../shared/ui/Switch";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
+import { formatBytes } from "../../shared/utils/numberFormat";
 import styles from "./AppLifecycleSettingsCard.module.scss";
 
 const MIRROR_OPTIONS = [
@@ -225,18 +226,27 @@ export function AppLifecycleSettingsCard() {
             {checking ? t("检查中…") : updatesPaused ? t("更新已暂停") : t("检查更新")}
           </Button>}
     </div>
-    {installing && <div
-      className={styles.updateProgress}
-      role="progressbar"
-      aria-label={t("更新下载进度")}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={updatePercent ?? undefined}
-    >
-      <span
-        className={styles.updateProgressFill}
-        style={{ width: `${updatePercent ?? 100}%` }}
-      />
+    {installing && <div className={styles.updateProgressRow}>
+      <div
+        className={styles.updateProgress}
+        role="progressbar"
+        aria-label={t("更新下载进度")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={updatePercent ?? undefined}
+      >
+        <span
+          className={styles.updateProgressFill}
+          style={{ width: `${updatePercent ?? 100}%` }}
+        />
+      </div>
+      <span className={styles.updateProgressLabel}>
+        {updatePercent != null
+          ? `${updatePercent}%`
+          : progress && progress.downloaded > 0
+            ? formatBytes(progress.downloaded)
+            : t("安装中…")}
+      </span>
     </div>}
   </TitledCard>;
 }

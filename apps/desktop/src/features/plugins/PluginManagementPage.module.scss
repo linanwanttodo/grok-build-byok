@@ -144,6 +144,24 @@
   margin-top: 6px;
 }
 
+.progressRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  .progressBar {
+    flex: 1;
+  }
+}
+
+.progressPercent {
+  min-width: 40px;
+  text-align: right;
+  font-size: type.$font-size-xs;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+}
+
 .progressBar {
   width: 100%;
   height: 8px;

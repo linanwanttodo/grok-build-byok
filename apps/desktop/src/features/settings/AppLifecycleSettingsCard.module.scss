@@ -30,9 +30,24 @@
   border-radius: 50%;
 }
 
-.updateProgress {
-  height: 8px;
+.updateProgressRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0 16px 16px;
+}
+
+.updateProgressLabel {
+  min-width: 56px;
+  text-align: right;
+  font-size: type.$font-size-xs;
+  color: var(--vscode-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+}
+
+.updateProgress {
+  flex: 1;
+  height: 8px;
   overflow: hidden;
   background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
   border-radius: 999px;

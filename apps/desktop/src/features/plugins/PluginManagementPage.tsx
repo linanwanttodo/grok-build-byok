@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n/store";
 import { PageActions } from "../../shell/PageActions";
 import { PageContent } from "../../shell/layout/PageContent";
 import { appStore, useAppStore } from "../../shared/store/appStore";
+import { formatBytes } from "../../shared/utils/numberFormat";
 import { ActionMenu, type ActionMenuItem } from "../../shared/ui/ActionMenu";
 import { Button } from "../../shared/ui/Button";
 import { Card } from "../../shared/ui/Card";
@@ -384,18 +385,21 @@ function RuntimeProgressModal({ open, status, starting, onClose }: { open: boole
     <div className={styles.progressContent} aria-live="polite">
       <strong>{stage}</strong>
       {status?.phase === "downloading" && <>
-        <div
-          className={styles.progressBar}
-          role="progressbar"
-          aria-label={t("下载进度")}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent ?? undefined}
-        >
+        <div className={styles.progressRow}>
           <div
-            className={styles.progressFill}
-            style={{ width: `${percent ?? 100}%` }}
-          />
+            className={styles.progressBar}
+            role="progressbar"
+            aria-label={t("下载进度")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent ?? undefined}
+          >
+            <div
+              className={styles.progressFill}
+              style={{ width: `${percent ?? 100}%` }}
+            />
+          </div>
+          <span className={styles.progressPercent}>{percent != null ? `${percent}%` : "--"}</span>
         </div>
         <span>
           {total ? t("已下载 {downloaded} / {total}", { downloaded: formatBytes(downloaded), total: formatBytes(total) }) : t("已下载 {downloaded}", { downloaded: formatBytes(downloaded) })}
@@ -418,14 +422,3 @@ function phaseText(phase: PluginRuntimePhase | null) {
   }
 }
 
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value < 10 ? value.toFixed(1) : value.toFixed(0)} ${units[unit]}`;
-}
