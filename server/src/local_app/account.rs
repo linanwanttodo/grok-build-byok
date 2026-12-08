@@ -17,6 +17,20 @@ const SUBSCRIPTION_STATUS: &str = "active";
 /// Cursor keys per-user local state with.
 pub(crate) const LOCAL_AUTH_ID: &str = SUBJECT;
 
+/// Whether the local account is the active session. Writers of the state
+/// database keep this in step so the proxy can answer an upstream 401 without
+/// touching the database on every request.
+static LOCAL_SESSION_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn local_session_active() -> bool {
+    LOCAL_SESSION_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn set_local_session_active(active: bool) {
+    LOCAL_SESSION_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What the Cursor state database says the client is currently signed in as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SignIn {
@@ -104,6 +118,7 @@ pub(crate) async fn activate_official(
         }
     }
     transaction.commit().await?;
+    set_local_session_active(false);
     Ok(())
 }
 
@@ -118,11 +133,14 @@ pub(crate) async fn read_sign_in(path: &Path) -> Result<SignIn> {
     };
     let token = token.trim().to_string();
     if token.is_empty() {
+        set_local_session_active(false);
         return Ok(SignIn::SignedOut);
     }
     if token == local_token()? {
+        set_local_session_active(true);
         return Ok(SignIn::Local);
     }
+    set_local_session_active(false);
     let email = stored_value(&mut connection, "cursorAuth/cachedEmail")
         .await?
         .unwrap_or_default();
@@ -274,6 +292,7 @@ async fn write_local_rows(
             .await?;
     }
     transaction.commit().await?;
+    set_local_session_active(true);
     Ok(())
 }
 
@@ -460,6 +479,29 @@ mod tests {
             value(&path, "cursorAuth/cachedEmail").await.as_deref(),
             Some("dev@local.test")
         );
+    }
+
+    #[tokio::test]
+    async fn the_active_session_flag_follows_the_state_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        inject_if_missing(&path, &profile()).await.unwrap();
+        assert!(local_session_active());
+
+        activate_official(&path, &saved_account()).await.unwrap();
+        assert!(!local_session_active());
+
+        activate_local(&path, &profile()).await.unwrap();
+        assert!(local_session_active());
+
+        // A read of an untouched official state also clears the flag.
+        activate_official(&path, &saved_account()).await.unwrap();
+        set_local_session_active(true);
+        assert!(matches!(
+            read_sign_in(&path).await.unwrap(),
+            SignIn::Official(_)
+        ));
+        assert!(!local_session_active());
     }
 
     #[tokio::test]

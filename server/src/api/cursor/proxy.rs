@@ -4,7 +4,7 @@ use std::time::Instant;
 use axum::{
     body::{to_bytes, Body, Bytes},
     extract::Extension,
-    http::{header, Request, Response},
+    http::{header, Request, Response, StatusCode},
 };
 
 use crate::Result;
@@ -117,6 +117,16 @@ pub(crate) async fn forward_to_service(
     forward_request(proxy, request, Some(service_url)).await
 }
 
+fn response_headers_of(upstream: &reqwest::Response) -> axum::http::HeaderMap {
+    let mut headers = axum::http::HeaderMap::new();
+    if let Some(content_type) = upstream.headers().get(reqwest::header::CONTENT_TYPE) {
+        if let Ok(value) = axum::http::HeaderValue::from_bytes(content_type.as_bytes()) {
+            headers.insert(header::CONTENT_TYPE, value);
+        }
+    }
+    headers
+}
+
 fn local_account_fallback(path: &str, headers: &axum::http::HeaderMap) -> Response<Body> {
     let request_content_type = headers
         .get(header::CONTENT_TYPE)
@@ -199,6 +209,20 @@ async fn forward_request(
     };
 
     let status = upstream.status();
+    // While the local account is the active session, an upstream 401 is about
+    // the synthetic token, not the user: Cursor treats one as "session
+    // revoked" and signs out a second after boot. Answer with the same empty
+    // default instead of forwarding it.
+    if status == StatusCode::UNAUTHORIZED && crate::local_app::local_session_active() {
+        tracing::debug!(
+            path,
+            "upstream 401 swallowed while the local account is active"
+        );
+        return Ok(local_account_fallback(
+            &path,
+            &response_headers_of(&upstream),
+        ));
+    }
     let mut response_headers = upstream.headers().clone();
     remove_hop_by_hop_headers(&mut response_headers);
     let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
