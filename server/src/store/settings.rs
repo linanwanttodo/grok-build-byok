@@ -198,6 +198,9 @@ pub struct DesktopSettings {
     pub update_mirror: UpdateMirror,
     #[serde(default)]
     pub updates_paused: bool,
+    /// Destroy the webview on window close so the renderer processes exit.
+    #[serde(default)]
+    pub lightweight_close: bool,
 }
 
 impl Default for DesktopSettings {
@@ -207,6 +210,7 @@ impl Default for DesktopSettings {
             show_dock_icon: true,
             update_mirror: UpdateMirror::Github,
             updates_paused: false,
+            lightweight_close: false,
         }
     }
 }

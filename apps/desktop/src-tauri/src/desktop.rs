@@ -32,11 +32,14 @@ use crate::tray;
 pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
 const AUTOSTART_ARG: &str = "--autostart";
 
-struct DesktopRuntime {
+pub(crate) struct DesktopRuntime {
     shutdown: CancellationToken,
     server: Mutex<Option<JoinHandle<Result<()>>>>,
     exiting: AtomicBool,
     server_addr: std::net::SocketAddr,
+    /// Close hides the window; lightweight close destroys the webview instead
+    /// so the WebKit child processes (hundreds of MB) go away.
+    pub(crate) lightweight: std::sync::atomic::AtomicBool,
 }
 
 #[tauri::command]
@@ -288,6 +291,7 @@ pub fn run() -> ExitCode {
                 server: Mutex::new(Some(task)),
                 exiting: AtomicBool::new(false),
                 server_addr: address,
+                lightweight: AtomicBool::new(desktop_settings.lightweight_close),
             });
             if desktop_settings.silent_start && started_by_autostart {
                 tracing::info!("silent autostart enabled; starting without the main window");
@@ -320,10 +324,28 @@ pub fn run() -> ExitCode {
             event: WindowEvent::CloseRequested { api, .. },
             ..
         } => {
-            tracing::info!("close requested; hiding window and keeping the local service alive");
             api.prevent_close();
+            let lightweight = app
+                .try_state::<DesktopRuntime>()
+                .map(|runtime| {
+                    runtime
+                        .lightweight
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                })
+                .unwrap_or(false);
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                let _ = window.hide();
+                if lightweight {
+                    // Destroying the last webview frees the WebKit renderer
+                    // and GPU processes. The tray keeps the process alive via
+                    // the ExitRequested(None) arm below.
+                    tracing::info!("close requested; destroying the webview (lightweight mode)");
+                    let _ = window.destroy();
+                } else {
+                    tracing::info!(
+                        "close requested; hiding window and keeping the local service alive"
+                    );
+                    let _ = window.hide();
+                }
             }
         }
         // code 为 None 表示所有窗口已被关闭(轻量模式),阻止退出,

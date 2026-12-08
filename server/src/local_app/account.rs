@@ -219,7 +219,11 @@ fn is_local_cursor_token(token: &str) -> bool {
     local_token().is_ok_and(|local| local == token)
 }
 
-pub(super) fn local_token() -> Result<String> {
+pub(crate) fn is_local_cursor_token_str(token: &str) -> bool {
+    is_local_cursor_token(token)
+}
+
+pub(crate) fn local_token() -> Result<String> {
     let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256","typ":"JWT"}"#);
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
         "sub": SUBJECT,
@@ -282,6 +286,10 @@ async fn write_local_rows(
             "cursorAuth/stripeSubscriptionStatus",
             SUBSCRIPTION_STATUS.to_string(),
         ),
+        // The glass Agents window compares the current token subject with the
+        // last signed-in identity; a stale official id forces the login wall.
+        ("glass.lastSignedInAuthId", SUBJECT.to_string()),
+        ("adminSettings.cachedAuthId", SUBJECT.to_string()),
     ];
     let mut transaction = connection.begin().await?;
     for (key, value) in values {

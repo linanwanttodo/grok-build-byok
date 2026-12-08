@@ -117,6 +117,12 @@ pub(crate) async fn forward_to_service(
     forward_request(proxy, request, Some(service_url)).await
 }
 
+async fn read_small_body(body: Body) -> std::result::Result<Bytes, crate::Error> {
+    axum::body::to_bytes(body, 64 * 1024)
+        .await
+        .map_err(|error| crate::Error::Protocol(format!("cannot read the request body: {error}")))
+}
+
 fn response_headers_of(upstream: &reqwest::Response) -> axum::http::HeaderMap {
     let mut headers = axum::http::HeaderMap::new();
     if let Some(content_type) = upstream.headers().get(reqwest::header::CONTENT_TYPE) {
@@ -125,6 +131,44 @@ fn response_headers_of(upstream: &reqwest::Response) -> axum::http::HeaderMap {
         }
     }
     headers
+}
+
+/// Answers the client's OAuth refresh with a local token session. The stored
+/// local refresh token cannot pass upstream validation, and an `invalid_grant`
+/// response makes Cursor show the login wall.
+fn local_oauth_token_response() -> Result<Response<Body>> {
+    let token = crate::local_app::local_cursor_token()?;
+    let body = serde_json::json!({
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": 3_153_600,
+        "scope": "openid profile email",
+    });
+    let mut response = Response::new(Body::from(body.to_string()));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    Ok(response)
+}
+
+/// Whether this form body is a refresh-token grant for the local session.
+fn is_local_refresh_grant(body: &Bytes) -> bool {
+    let Ok(form) = std::str::from_utf8(body) else {
+        return false;
+    };
+    for pair in form.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key != "refresh_token" {
+            continue;
+        }
+        let decoded = value
+            .replace("%2B", "+")
+            .replace("%2F", "/")
+            .replace("%3D", "=");
+        return crate::local_app::request_uses_local_token(&decoded);
+    }
+    false
 }
 
 fn local_account_fallback(path: &str, headers: &axum::http::HeaderMap) -> Response<Body> {
@@ -180,6 +224,20 @@ async fn forward_request(
     if crate::local_app::request_uses_local_cursor_token(&parts.headers) {
         return Ok(local_account_fallback(&path, &parts.headers));
     }
+
+    // The client refreshes its session on startup with the stored refresh
+    // token. The local refresh token cannot pass upstream validation, and an
+    // `invalid_grant` response makes Cursor show the login wall. Official
+    // (authorization-code) grants still forward for real logins.
+    let body = if path == "/oauth/token" || path == "/oauth2/token" {
+        let buffered = read_small_body(body).await?;
+        if is_local_refresh_grant(&buffered) {
+            return local_oauth_token_response();
+        }
+        Body::from(buffered)
+    } else {
+        body
+    };
 
     let mut headers = parts.headers;
     headers.remove(UPSTREAM_URL_HEADER);

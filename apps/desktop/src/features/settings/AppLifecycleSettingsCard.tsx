@@ -18,7 +18,6 @@ import { Select } from "../../shared/ui/Select";
 import { Switch } from "../../shared/ui/Switch";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { useMessage } from "../../shared/ui/message";
-import { formatBytes } from "../../shared/utils/numberFormat";
 import styles from "./AppLifecycleSettingsCard.module.scss";
 
 const MIRROR_OPTIONS = [
@@ -241,11 +240,9 @@ export function AppLifecycleSettingsCard() {
         />
       </div>
       <span className={styles.updateProgressLabel}>
-        {updatePercent != null
-          ? `${updatePercent}%`
-          : progress && progress.downloaded > 0
-            ? formatBytes(progress.downloaded)
-            : t("安装中…")}
+        {progress?.phase === "installing" || updatePercent == null
+          ? t("安装中…")
+          : `${updatePercent}%`}
       </span>
     </div>}
   </TitledCard>;

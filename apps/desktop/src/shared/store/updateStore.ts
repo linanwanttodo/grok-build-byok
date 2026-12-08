@@ -11,6 +11,7 @@ import {
 export type UpdateProgress = {
   downloaded: number;
   total: number | null;
+  phase: "downloading" | "installing";
 };
 
 export type UpdateSnapshot = {

@@ -45,6 +45,20 @@ pub(crate) fn local_session_active() -> bool {
     account::local_session_active()
 }
 
+/// Stops the Grok Build IDE and its leftover agent workers without touching
+/// the local service. The tray uses this; the desktop API does the same.
+pub async fn close_cursor_processes() -> Result<()> {
+    process::stop_cursor().await
+}
+
+pub(crate) fn local_cursor_token() -> Result<String> {
+    account::local_token()
+}
+
+pub(crate) fn request_uses_local_token(token: &str) -> bool {
+    account::is_local_cursor_token_str(token)
+}
+
 pub(crate) fn request_uses_local_cursor_token(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get(axum::http::header::AUTHORIZATION)

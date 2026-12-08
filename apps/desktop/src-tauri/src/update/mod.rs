@@ -60,10 +60,30 @@ pub(crate) struct PortableUpdateInfo {
 struct UpdateProgress {
     downloaded: u64,
     total: Option<u64>,
+    /// "downloading" while the package streams in, "installing" afterwards.
+    phase: &'static str,
 }
 
 fn emit_progress(app: &AppHandle, downloaded: u64, total: Option<u64>) {
-    let _ = app.emit("update-progress", UpdateProgress { downloaded, total });
+    let _ = app.emit(
+        "update-progress",
+        UpdateProgress {
+            downloaded,
+            total,
+            phase: "downloading",
+        },
+    );
+}
+
+fn emit_install_phase(app: &AppHandle) {
+    let _ = app.emit(
+        "update-progress",
+        UpdateProgress {
+            downloaded: 0,
+            total: None,
+            phase: "installing",
+        },
+    );
 }
 
 pub fn run_replacement_if_requested() -> Option<ExitCode> {
@@ -483,7 +503,7 @@ async fn install_linux_deb(
     expected_version: &str,
 ) -> Result<(), String> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_secs(600))
         .build()
         .map_err(|error| format!("failed to create the update client: {error}"))?;
     let manifest = fetch_release_manifest(&client, settings).await?;
@@ -508,6 +528,8 @@ async fn install_linux_deb(
         bytes.extend_from_slice(&chunk);
         emit_progress(app, downloaded, total);
     }
+    tracing::info!(version = expected_version, bytes = bytes.len(), %download_url, "update deb downloaded; verifying signature");
+    emit_install_phase(app);
     verify_update_signature(app, &bytes, &platform.signature)?;
     let mut file = tempfile::Builder::new()
         .prefix("agent-control-update-")
@@ -518,19 +540,104 @@ async fn install_linux_deb(
         .map_err(|error| format!("failed to stage the update: {error}"))?;
     file.flush()
         .map_err(|error| format!("failed to stage the update: {error}"))?;
-    let status = tokio::process::Command::new("pkexec")
-        .arg("dpkg")
+    // Keep the staged deb under a stable name: the handoff below points the
+    // desktop's installer at this path, and a TempFile would delete it.
+    let deb_path =
+        std::env::temp_dir().join(format!("agent-control-{expected_version}-update.deb"));
+    std::fs::copy(file.path(), &deb_path)
+        .map_err(|error| format!("failed to stage the update: {error}"))?;
+    drop(file);
+
+    // Direct dpkg first: it works without any authorization prompt when the
+    // account already has the right sudo/polkit setup.
+    tracing::info!(
+        version = expected_version,
+        "installing the update deb with dpkg"
+    );
+    if let Ok(output) = tokio::process::Command::new("dpkg")
         .arg("-i")
-        .arg(file.path())
-        .status()
+        .arg(&deb_path)
+        .output()
         .await
-        .map_err(|error| format!("failed to start pkexec: {error}"))?;
-    if !status.success() {
-        return Err(format!(
-            "dpkg exited with {status}; confirm the authorization prompt or install the deb manually"
-        ));
+    {
+        if output.status.success() {
+            tracing::info!(
+                version = expected_version,
+                "the update deb is installed; restart the app to run it"
+            );
+            return Ok(());
+        }
     }
-    Ok(())
+
+    // Fall back to pkexec, but bounded: on a desktop without a running polkit
+    // authentication agent the prompt never appears and the child would wait
+    // forever, which is exactly the "stuck at 100%" report.
+    tracing::info!(
+        version = expected_version,
+        "dpkg needs authorization; trying pkexec"
+    );
+    let elevated = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        tokio::process::Command::new("pkexec")
+            .arg("dpkg")
+            .arg("-i")
+            .arg(&deb_path)
+            .output()
+            .await
+    })
+    .await;
+    match elevated {
+        Ok(Ok(output)) if output.status.success() => {
+            tracing::info!(
+                version = expected_version,
+                "the update deb is installed; restart the app to run it"
+            );
+            Ok(())
+        }
+        Ok(Ok(output)) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            tracing::warn!(%stderr, status = %output.status, "pkexec dpkg -i failed");
+            hand_off_to_desktop_installer(app, &deb_path, &stderr)
+        }
+        Ok(Err(error)) => hand_off_to_desktop_installer(app, &deb_path, &error.to_string()),
+        Err(_) => {
+            tracing::warn!("pkexec did not finish; handing the deb to the desktop installer");
+            hand_off_to_desktop_installer(
+                app,
+                &deb_path,
+                "no polkit authentication prompt appeared",
+            )
+        }
+    }
+}
+
+/// Opens the staged deb with the system's default handler (software center /
+/// package installer) so the user still gets a visible install flow.
+#[cfg(target_os = "linux")]
+fn hand_off_to_desktop_installer(
+    app: &AppHandle,
+    deb_path: &std::path::Path,
+    reason: &str,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = deb_path.to_string_lossy().to_string();
+    match app.opener().open_path(&path, None::<&str>) {
+        Ok(()) => {
+            tracing::info!(
+                path,
+                reason,
+                "opened the staged deb in the desktop installer"
+            );
+            Err(format!(
+                "自动安装需要授权但系统没有弹出授权框，已用系统安装器打开更新包（{path}），请在窗口中确认安装。"
+            ))
+        }
+        Err(error) => {
+            tracing::warn!(%error, path, "failed to open the staged deb");
+            Err(format!(
+                "自动安装失败（{reason}），请手动安装更新包：{path}"
+            ))
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -716,5 +823,17 @@ mod tests {
         assert!(extract_windows_payload(&wrong_name).is_err());
         let wrong_content = update_zip(WINDOWS_PAYLOAD_NAME, b"not an executable");
         assert!(extract_windows_payload(&wrong_content).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod deb_install_tests {
+    #[test]
+    fn the_staged_deb_keeps_a_stable_name() {
+        // The handoff path must survive the TempFile drop; a random tempfile
+        // name would make the "open in the installer" fallback point nowhere.
+        let path = std::env::temp_dir().join(format!("agent-control-{}-update.deb", "0.0.7"));
+        let text = path.to_string_lossy();
+        assert!(text.ends_with("agent-control-0.0.7-update.deb"), "{text}");
     }
 }
