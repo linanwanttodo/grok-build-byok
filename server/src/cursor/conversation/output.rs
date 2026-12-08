@@ -55,7 +55,13 @@ pub struct ConversationOutput {
     injection_ids: HashSet<String>,
     pending_injections: HashMap<String, PendingInjection>,
     superseded: CancellationToken,
+    /// Hook ids issued by this session; kept apart from the Run's ids so the
+    /// two id streams cannot collide on the wire.
+    next_hook_id: u32,
 }
+
+/// Ties between a tool call and its PreToolUse hook on the same wire.
+const OUTPUT_HOOK_ID_BASE: u32 = 0xC000_0000;
 
 struct PendingInjection {
     user_message: Option<pb::UserMessage>,
@@ -108,6 +114,7 @@ impl ConversationOutput {
             injection_ids: HashSet::new(),
             pending_injections: HashMap::new(),
             superseded: runtime.superseded,
+            next_hook_id: OUTPUT_HOOK_ID_BASE,
         }
     }
 
@@ -459,10 +466,45 @@ impl ConversationOutput {
                             interrupted_tool_calls.extend(active_tool_calls.iter().cloned());
                             continue;
                         }
+                        let mut gated_calls = round_calls.clone();
+                        let mut denied_calls: Vec<(ToolCall, String)> = Vec::new();
+                        if self
+                            .context
+                            .exec
+                            .hooks
+                            .iter()
+                            .any(|step| step.eq_ignore_ascii_case("pretooluse"))
+                        {
+                            for call in &mut gated_calls {
+                                if completed.contains(&call.call_id) {
+                                    continue;
+                                }
+                                let Some(crate::run::HookResponse::PreToolUse {
+                                    permission,
+                                    agent_message,
+                                    updated_input,
+                                    ..
+                                }) = self.ask_pre_tool_use(call).await
+                                else {
+                                    continue;
+                                };
+                                if let Some(message) = pre_tool_use_denial(
+                                    permission.as_deref(),
+                                    agent_message.as_deref(),
+                                ) {
+                                    completed.insert(call.call_id.clone());
+                                    denied_calls.push((call.clone(), message));
+                                    continue;
+                                }
+                                if let Some(updated_input) = updated_input.as_deref() {
+                                    apply_updated_input(call, updated_input);
+                                }
+                            }
+                        }
                         for dispatched in self
                             .tools
                             .start_batch(
-                                &round_calls,
+                                &gated_calls,
                                 ToolBatchState {
                                     completed: &completed,
                                     started: &HashSet::new(),
@@ -486,6 +528,11 @@ impl ConversationOutput {
                             if let Some(completion) = dispatched.completion {
                                 ready.push_back(completion);
                             }
+                        }
+                        for (call, message) in denied_calls {
+                            ready.push_back(crate::cursor::tools::compat::failure_with_message(
+                                &call, message,
+                            ));
                         }
                         response_text.clear();
                         response_thinking.clear();
@@ -896,6 +943,7 @@ impl ConversationOutput {
         let handle = self.handle.clone();
         let run = self.run.clone();
         let conversation_id = self.context.exec.conversation_id.clone();
+        let cancelled = self.superseded.clone();
         tokio::spawn(async move {
             let request = match request {
                 crate::run::HookRequest::Stop { loop_count } => {
@@ -920,46 +968,36 @@ impl ConversationOutput {
                     })
                 }
             };
-            let args = pb::ExecuteHookArgs {
-                request: Some(pb::ExecuteHookRequest {
-                    request: Some(request),
-                }),
-            };
-            let (sender, receiver) = oneshot::channel();
-            if !handle.register_hook(hook.0, sender).await {
-                run.hook_result(hook, None).await;
-                return;
-            }
-            if handle
-                .emit(&pb::AgentServerMessage {
-                    ttft_breakdown: None,
-                    message: Some(pb::agent_server_message::Message::ExecServerMessage(
-                        pb::ExecServerMessage {
-                            id: hook.0,
-                            message: Some(pb::exec_server_message::Message::ExecuteHookArgs(args)),
-                            ..Default::default()
-                        },
-                    )),
-                })
-                .is_err()
-            {
-                handle.unregister_hook(hook.0).await;
-                run.hook_result(hook, None).await;
-                return;
-            }
-            let cancellation = handle.disconnect_token();
-            let outcome = tokio::select! {
-                outcome = receiver => outcome.ok(),
-                _ = cancellation.cancelled() => None,
-                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
-                    handle.unregister_hook(hook.0).await;
-                    tracing::warn!(hook = hook.0, "the client did not answer the Stop hook in time");
-                    None
-                }
-            };
+            let outcome = deliver_hook(&handle, hook, request, &cancelled).await;
             run.hook_result(hook, outcome.and_then(|outcome| outcome.response))
                 .await;
         });
+    }
+
+    /// Runs the client's PreToolUse hook for one call and returns its answer.
+    /// `None` means "run the call unchanged".
+    async fn ask_pre_tool_use(&mut self, call: &ToolCall) -> Option<crate::run::HookResponse> {
+        let tool_input = prost_types::Struct {
+            fields: call
+                .arguments
+                .as_object()
+                .map(codec::json_object_to_prost)
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+        };
+        let request = pb::execute_hook_request::Request::PreToolUse(pb::PreToolUseRequestQuery {
+            tool_name: call.name.clone(),
+            tool_input: Some(tool_input),
+            tool_use_id: call.call_id.clone(),
+            conversation_id: Some(self.context.exec.conversation_id.clone()),
+            ..Default::default()
+        });
+        let hook = crate::run::HookId(self.next_hook_id);
+        self.next_hook_id = self.next_hook_id.wrapping_add(1);
+        deliver_hook(&self.handle, hook, request, &self.superseded)
+            .await
+            .and_then(|outcome| outcome.response)
     }
 
     async fn forward_injection(
@@ -1094,6 +1132,89 @@ enum Input {
     CompletionResult(Option<Result<ToolCompletion>>),
     RuntimeAction(Option<Box<RuntimeAction>>),
     CheckpointFailure(Option<Error>),
+}
+
+/// Sends one hook request to the client and waits for its answer. Every
+/// failure path answers `None`, so a broken hook never wedges the run.
+async fn deliver_hook(
+    handle: &TransportHandle,
+    hook: crate::run::HookId,
+    request: pb::execute_hook_request::Request,
+    cancelled: &CancellationToken,
+) -> Option<crate::cursor::transport::HookOutcome> {
+    let (sender, receiver) = oneshot::channel();
+    if !handle.register_hook(hook.0, sender).await {
+        return None;
+    }
+    let args = pb::ExecuteHookArgs {
+        request: Some(pb::ExecuteHookRequest {
+            request: Some(request),
+        }),
+    };
+    if handle
+        .emit(&pb::AgentServerMessage {
+            ttft_breakdown: None,
+            message: Some(pb::agent_server_message::Message::ExecServerMessage(
+                pb::ExecServerMessage {
+                    id: hook.0,
+                    message: Some(pb::exec_server_message::Message::ExecuteHookArgs(args)),
+                    ..Default::default()
+                },
+            )),
+        })
+        .is_err()
+    {
+        handle.unregister_hook(hook.0).await;
+        return None;
+    }
+    let disconnect = handle.disconnect_token();
+    let outcome = tokio::select! {
+        outcome = receiver => outcome.ok(),
+        _ = disconnect.cancelled() => None,
+        _ = cancelled.cancelled() => None,
+        _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
+            handle.unregister_hook(hook.0).await;
+            tracing::warn!(hook = hook.0, "the client did not answer the hook in time");
+            None
+        }
+    };
+    if outcome.is_none() {
+        handle.unregister_hook(hook.0).await;
+    }
+    outcome
+}
+
+/// A `deny` permission turns the call into a model-visible failure.
+fn pre_tool_use_denial(permission: Option<&str>, agent_message: Option<&str>) -> Option<String> {
+    let denied =
+        permission.is_some_and(|permission| permission.trim().eq_ignore_ascii_case("deny"));
+    if !denied {
+        return None;
+    }
+    Some(
+        agent_message
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+            .unwrap_or("Tool call blocked by a PreToolUse hook.")
+            .to_string(),
+    )
+}
+
+/// Rewrites the call with the hook-provided input, when it parses.
+fn apply_updated_input(call: &mut ToolCall, updated_input: &str) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(updated_input) else {
+        tracing::warn!(
+            call_id = %call.call_id,
+            "ignoring PreToolUse updated_input that is not JSON"
+        );
+        return;
+    };
+    if !value.is_object() {
+        return;
+    }
+    call.arguments = value;
+    call.arguments_text = updated_input.to_string();
+    call.argument_error = None;
 }
 
 fn cursor_error(failure: RunFailure) -> Error {
@@ -1235,5 +1356,57 @@ mod tests {
             accept_tool_completion(CommandResult::StaleTarget, "request", "run", "call"),
             Err(Error::RunNotFound(request_id)) if request_id == "request"
         ));
+    }
+}
+
+#[cfg(test)]
+mod pre_tool_use_tests {
+    use super::*;
+    use crate::model::ToolCall;
+    use serde_json::json;
+
+    fn call() -> ToolCall {
+        ToolCall {
+            index: 0,
+            call_id: "call-1".into(),
+            model_call_id: "model-1".into(),
+            name: "Shell".into(),
+            arguments_text: r#"{"command":"ls"}"#.into(),
+            arguments: json!({ "command": "ls" }),
+            argument_error: None,
+        }
+    }
+
+    #[test]
+    fn deny_turns_the_call_into_a_model_visible_failure() {
+        assert_eq!(
+            pre_tool_use_denial(Some("deny"), Some("改走只读命令")),
+            Some("改走只读命令".to_string())
+        );
+        assert_eq!(
+            pre_tool_use_denial(Some("DENY"), None),
+            Some("Tool call blocked by a PreToolUse hook.".to_string())
+        );
+        assert_eq!(pre_tool_use_denial(Some("allow"), None), None);
+        assert_eq!(pre_tool_use_denial(None, Some("note")), None);
+    }
+
+    #[test]
+    fn updated_input_rewrites_the_call() {
+        let mut call = call();
+        apply_updated_input(&mut call, r#"{"command":"ls -la"}"#);
+        assert_eq!(call.arguments, json!({ "command": "ls -la" }));
+        assert_eq!(call.arguments_text, r#"{"command":"ls -la"}"#);
+    }
+
+    #[test]
+    fn malformed_updated_input_leaves_the_call_alone() {
+        let mut original = call();
+        apply_updated_input(&mut original, "not json");
+        assert_eq!(original.arguments, json!({ "command": "ls" }));
+
+        let mut original = call();
+        apply_updated_input(&mut original, "[1,2]");
+        assert_eq!(original.arguments, json!({ "command": "ls" }));
     }
 }

@@ -31,8 +31,19 @@ impl MessageBatch {
 /// What the client answered for one hook request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HookResponse {
-    Stop { followup_message: Option<String> },
-    PreCompact { user_message: Option<String> },
+    Stop {
+        followup_message: Option<String>,
+    },
+    PreCompact {
+        user_message: Option<String>,
+    },
+    PreToolUse {
+        permission: Option<String>,
+        user_message: Option<String>,
+        agent_message: Option<String>,
+        updated_input: Option<String>,
+        additional_context: Option<String>,
+    },
 }
 
 #[derive(Debug)]

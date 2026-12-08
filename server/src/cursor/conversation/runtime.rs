@@ -1197,6 +1197,15 @@ fn hook_response(result: &pb::ExecuteHookResult) -> Option<crate::run::HookRespo
                 user_message: non_empty(pre_compact.user_message.as_deref()),
             })
         }
+        Some(pb::execute_hook_response::Response::PreToolUse(pre_tool_use)) => {
+            Some(crate::run::HookResponse::PreToolUse {
+                permission: non_empty(pre_tool_use.permission.as_deref()),
+                user_message: non_empty(pre_tool_use.user_message.as_deref()),
+                agent_message: non_empty(pre_tool_use.agent_message.as_deref()),
+                updated_input: non_empty(pre_tool_use.updated_input.as_deref()),
+                additional_context: non_empty(pre_tool_use.additional_context.as_deref()),
+            })
+        }
         _ => None,
     }
 }
@@ -1265,5 +1274,33 @@ mod user_message_id_tests {
         let mut request = request("client-message");
         fill_missing_user_message_id(&mut request, "request-1");
         assert_eq!(message_id(&request), "client-message");
+    }
+
+    #[test]
+    fn maps_hook_results_onto_hook_responses() {
+        let result = pb::ExecuteHookResult {
+            response: Some(pb::ExecuteHookResponse {
+                response: Some(pb::execute_hook_response::Response::PreToolUse(
+                    pb::PreToolUseRequestResponse {
+                        permission: Some("deny".into()),
+                        agent_message: Some(" blocked ".into()),
+                        updated_input: Some(r#"{"command":"ls"}"#.into()),
+                        ..Default::default()
+                    },
+                )),
+            }),
+        };
+        assert_eq!(
+            hook_response(&result),
+            Some(crate::run::HookResponse::PreToolUse {
+                permission: Some("deny".into()),
+                user_message: None,
+                agent_message: Some("blocked".into()),
+                updated_input: Some(r#"{"command":"ls"}"#.into()),
+                additional_context: None,
+            })
+        );
+
+        assert_eq!(hook_response(&pb::ExecuteHookResult::default()), None);
     }
 }
