@@ -296,6 +296,20 @@ pub fn compile_context(
     today: &str,
     context_window_tokens: Option<u64>,
 ) -> String {
+    compile_context_with_subagents(
+        context,
+        today,
+        context_window_tokens,
+        &crate::cursor::tools::subagent_models::SubagentModelChoices::default(),
+    )
+}
+
+pub fn compile_context_with_subagents(
+    context: &pb::RequestContext,
+    today: &str,
+    context_window_tokens: Option<u64>,
+    subagent_models: &crate::cursor::tools::subagent_models::SubagentModelChoices,
+) -> String {
     let mut sections = Vec::new();
     let mut transcripts = None;
     if let Some(env) = &context.env {
@@ -409,6 +423,9 @@ pub fn compile_context(
             "<subagents>\n{}\n</subagents>",
             subagents.join("\n")
         ));
+    }
+    if let Some(section) = subagent_models.section() {
+        sections.push(section);
     }
     if let Some(options) = active_meta_tool_options(context) {
         let namespaces = fit_sections(

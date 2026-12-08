@@ -51,6 +51,7 @@ fn exec_context() -> ExecContext {
         default_subagent_model: "model".into(),
         subagent_overrides: Vec::new(),
         subagent_models: Default::default(),
+        subagent_model_choices: Default::default(),
         tool_schemas: Default::default(),
         terminals_folder: "/tmp/terminals".into(),
         admin_command_denylist: Vec::new(),

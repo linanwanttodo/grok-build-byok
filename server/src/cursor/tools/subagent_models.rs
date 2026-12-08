@@ -74,6 +74,159 @@ impl SubagentModelRegistry {
     }
 }
 
+/// Configured models the model may name in the Task `model` parameter.
+/// Aliases stay stable for a given model set and are rendered into the request
+/// context, so the Task tool schema itself does not change when models change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubagentModelChoices {
+    choices: Vec<SubagentModelChoice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentModelChoice {
+    pub alias: String,
+    pub model_hash: String,
+}
+
+impl SubagentModelChoices {
+    pub fn from_models(models: &[ModelConfig]) -> Self {
+        let mut counts = HashMap::<String, usize>::new();
+        for model in models {
+            if let Some(base) = alias_base(model) {
+                *counts.entry(base.to_ascii_lowercase()).or_default() += 1;
+            }
+        }
+        let mut used = HashSet::new();
+        let mut choices = Vec::with_capacity(models.len());
+        for model in models {
+            if model.model_hash.trim().is_empty() {
+                continue;
+            }
+            let Some(base) = alias_base(model) else {
+                continue;
+            };
+            let key = base.to_ascii_lowercase();
+            // `inherit` is reserved by the Task contract and must stay usable
+            // even when a configured model happens to have that display name.
+            let reserved = base.eq_ignore_ascii_case("inherit");
+            let mut alias = if !reserved && counts.get(&key).copied().unwrap_or_default() == 1 {
+                base.clone()
+            } else if let Some(group) = model.group_name.as_deref().and_then(clean_label) {
+                format!("{base} ({group})")
+            } else {
+                format!("{base} ({})", short_hash(&model.model_hash))
+            };
+            while !used.insert(alias.to_ascii_lowercase()) {
+                alias = format!("{base} ({})", short_hash(&model.model_hash));
+            }
+            choices.push(SubagentModelChoice {
+                alias,
+                model_hash: model.model_hash.clone(),
+            });
+        }
+        choices.sort_by(|left, right| {
+            left.alias
+                .to_ascii_lowercase()
+                .cmp(&right.alias.to_ascii_lowercase())
+                .then(left.model_hash.cmp(&right.model_hash))
+        });
+        Self { choices }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_choices(choices: Vec<SubagentModelChoice>) -> Self {
+        Self { choices }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.choices.is_empty()
+    }
+
+    pub fn choices(&self) -> &[SubagentModelChoice] {
+        &self.choices
+    }
+
+    /// Resolves a configured model hash or a rendered alias.
+    pub fn resolve(&self, value: &str) -> Option<&str> {
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        self.choices
+            .iter()
+            .find(|choice| choice.model_hash.eq_ignore_ascii_case(value))
+            .or_else(|| {
+                self.choices
+                    .iter()
+                    .find(|choice| choice.alias.eq_ignore_ascii_case(value))
+            })
+            .map(|choice| choice.model_hash.as_str())
+    }
+
+    pub fn invalid_model_message(&self, value: &str) -> String {
+        if self.choices.is_empty() {
+            return format!(
+                "Invalid subagent model \"{value}\". No configured subagent models are available; omit the model parameter to inherit the parent model."
+            );
+        }
+        let aliases = self
+            .choices
+            .iter()
+            .map(|choice| choice.alias.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Invalid subagent model \"{value}\". Available subagent models: {aliases}. Omit the model parameter to inherit the subagent-type default."
+        )
+    }
+
+    pub fn section(&self) -> Option<String> {
+        if self.choices.is_empty() {
+            return None;
+        }
+        let mut section = String::from("<available_subagent_models>\n");
+        section.push_str(
+            "Use one of these names as the Task model parameter only when the user explicitly requests a subagent model. Omit model to inherit the subagent-type default.\n",
+        );
+        for choice in &self.choices {
+            section.push_str(&format!("- {}\n", choice.alias));
+        }
+        section.push_str("</available_subagent_models>");
+        Some(section)
+    }
+}
+
+fn alias_base(model: &ModelConfig) -> Option<String> {
+    clean_label(&model.display_name).or_else(|| clean_label(&model.model_id))
+}
+
+/// Keeps aliases safe to render inside the prompt context: collapse
+/// whitespace, drop control characters, and neutralize XML delimiters.
+fn clean_label(value: &str) -> Option<String> {
+    let mut cleaned = String::with_capacity(value.len());
+    let mut last_space = false;
+    for character in value.chars() {
+        if character.is_whitespace() || character.is_control() {
+            if !last_space {
+                cleaned.push(' ');
+                last_space = true;
+            }
+        } else if matches!(character, '<' | '>' | '&') {
+            cleaned.push('_');
+            last_space = false;
+        } else {
+            cleaned.push(character);
+            last_space = false;
+        }
+    }
+    let cleaned = cleaned.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
+fn short_hash(hash: &str) -> String {
+    hash.chars().take(6).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ByokModel {
     pub hash: String,

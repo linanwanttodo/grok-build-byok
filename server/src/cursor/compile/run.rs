@@ -189,6 +189,10 @@ pub(crate) async fn prepare(
         apply_subagent_model(&mut model, selection);
     }
     let dynamic = context::dynamic_mcp(request, &request_context)?;
+    let subagent_model_choices = {
+        let models = store.models().await?;
+        crate::cursor::tools::subagent_models::SubagentModelChoices::from_models(&models)
+    };
     let subagent_model_overrides = model::overrides(request)?;
     let subagents_disabled = !subagent_model_overrides.is_empty()
         && subagent_model_overrides.iter().all(|(_, selection)| {
@@ -290,11 +294,12 @@ pub(crate) async fn prepare(
     };
     let mut projected_user_context = if input_id.is_some() && !compacting && !background_completion
     {
-        break_messages::compile_request_context(
+        break_messages::compile_request_context_with_subagents(
             "identity",
             &request_context,
             base_messages.as_deref().unwrap_or_default(),
             model.context_window_tokens,
+            &subagent_model_choices,
         )?
     } else {
         None
@@ -335,11 +340,12 @@ pub(crate) async fn prepare(
                     message.message_id = message_id;
                     message
                 }),
-                None => break_messages::compile_request_context(
+                None => break_messages::compile_request_context_with_subagents(
                     event_id,
                     &request_context,
                     base_messages.as_deref().unwrap_or_default(),
                     model.context_window_tokens,
+                    &subagent_model_choices,
                 )?,
             }
         }
@@ -443,6 +449,7 @@ pub(crate) async fn prepare(
         subagents_disabled,
         &subagent_model_overrides,
         &checkpoint_prompt.tools,
+        subagent_model_choices.clone(),
         checkpoint.goal().clone(),
         auto_review,
         local_rules_dir,
@@ -760,6 +767,7 @@ fn exec_context(
         crate::model::SubagentModelOverride,
     )],
     tools: &[crate::model::ToolDefinition],
+    subagent_model_choices: crate::cursor::tools::subagent_models::SubagentModelChoices,
     goal: GoalHandle,
     auto_review: Option<AutoReviewContext>,
     local_rules_dir: Option<&std::path::Path>,
@@ -786,6 +794,7 @@ fn exec_context(
         local_rules_dir: local_rules_dir.map(std::path::PathBuf::from),
         default_subagent_model: model.model_id.clone(),
         subagent_overrides,
+        subagent_model_choices,
         subagent_models,
         allow_subagents: request.subagent_type_name.is_none() && !subagents_disabled,
         subagents_disabled,

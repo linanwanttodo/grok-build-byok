@@ -256,13 +256,34 @@ pub(super) fn compile_request_context(
     history: &[CanonicalMessage],
     context_window_tokens: Option<u64>,
 ) -> Result<Option<CanonicalMessage>> {
+    compile_request_context_with_subagents(
+        event_id,
+        request_context,
+        history,
+        context_window_tokens,
+        &crate::cursor::tools::subagent_models::SubagentModelChoices::default(),
+    )
+}
+
+pub(super) fn compile_request_context_with_subagents(
+    event_id: &str,
+    request_context: &pb::RequestContext,
+    history: &[CanonicalMessage],
+    context_window_tokens: Option<u64>,
+    subagent_models: &crate::cursor::tools::subagent_models::SubagentModelChoices,
+) -> Result<Option<CanonicalMessage>> {
     let time = Time::now(
         request_context
             .env
             .as_ref()
             .map(|env| env.time_zone.as_str()),
     )?;
-    let text = context::compile_context(request_context, &time.today, context_window_tokens);
+    let text = context::compile_context_with_subagents(
+        request_context,
+        &time.today,
+        context_window_tokens,
+        subagent_models,
+    );
     if text.is_empty() {
         return Ok(None);
     }
