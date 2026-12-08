@@ -32,6 +32,9 @@ pub(super) fn should_retry(failure: &ModelCycleFailure, retries: u32) -> bool {
 /// Exponential backoff with deterministic jitter; rate limits back off from a
 /// higher base because an immediate retry is the response a 429 forbids.
 pub(super) fn retry_delay(retries: u32, message: &str) -> Duration {
+    if let Some(seconds) = retry_after_hint(message) {
+        return Duration::from_secs(seconds.clamp(1, 300));
+    }
     let (base, max) = if is_rate_limited(message) {
         (RATE_LIMIT_BASE_DELAY, RATE_LIMIT_MAX_DELAY)
     } else {
@@ -47,6 +50,16 @@ pub(super) fn retry_delay(retries: u32, message: &str) -> Duration {
             .max(1)
             .min(max.as_millis() as u64),
     )
+}
+
+/// Reads the provider's own Retry-After hint, when the HTTP attempt carried
+/// one (`... [retry-after: 30s]`).
+fn retry_after_hint(message: &str) -> Option<u64> {
+    let marker = "[retry-after: ";
+    let start = message.rfind(marker)? + marker.len();
+    let rest = &message[start..];
+    let end = rest.find('s')?;
+    rest[..end].trim().parse().ok()
 }
 
 fn is_rate_limited(message: &str) -> bool {
@@ -126,6 +139,15 @@ mod tests {
 
     #[test]
     fn rate_limits_back_off_from_a_higher_base() {
+        assert_eq!(
+            retry_delay(0, "test 429 Too Many Requests [retry-after: 7s]: slow down"),
+            Duration::from_secs(7)
+        );
+        assert_eq!(
+            retry_delay(0, "test 429 Too Many Requests [retry-after: 0s]: slow down"),
+            Duration::from_secs(1)
+        );
+
         let delay = retry_delay(0, "Anthropic 429: too many requests");
         assert!(delay >= Duration::from_millis(4_000), "{delay:?}");
         assert!(delay <= Duration::from_millis(6_000), "{delay:?}");

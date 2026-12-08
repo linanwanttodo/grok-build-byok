@@ -34,14 +34,22 @@ where
         return Ok(Attempt::Response(response));
     }
     let status = response.status();
+    // Providers use Retry-After to slow down rate-limited clients; keep the
+    // hint in the message so the retry policy can honor it.
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
     let bytes = tokio::select! {
         _ = cancellation.cancelled() => return Ok(Attempt::Cancelled),
         bytes = response.bytes() => bytes,
     }?;
-    Err(Error::Provider(format!(
-        "{label} {status}: {}",
-        String::from_utf8_lossy(&bytes)
-    )))
+    let mut message = format!("{label} {status}: {}", String::from_utf8_lossy(&bytes));
+    if let Some(retry_after) = retry_after {
+        message.push_str(&format!(" [retry-after: {retry_after}s]"));
+    }
+    Err(Error::Provider(message))
 }
 
 #[cfg(test)]

@@ -534,6 +534,7 @@ impl ConversationOutput {
                                 &call, message,
                             ));
                         }
+                        self.notify_thought_hook(&response_thinking);
                         response_text.clear();
                         response_thinking.clear();
                         calls.clear();
@@ -652,6 +653,8 @@ impl ConversationOutput {
                             continue;
                         }
                         if final_turn {
+                            self.notify_thought_hook(&response_thinking);
+                            self.notify_response_hook(&response_text);
                             if !state.barrier.is_required() {
                                 return Err(Error::Protocol(
                                     "final state has no completion barrier".into(),
@@ -972,6 +975,73 @@ impl ConversationOutput {
             run.hook_result(hook, outcome.and_then(|outcome| outcome.response))
                 .await;
         });
+    }
+
+    fn notify_thought_hook(&mut self, thinking: &str) {
+        if thinking.trim().is_empty() {
+            return;
+        }
+        let conversation_id = self.context.exec.conversation_id.clone();
+        self.notify_hook(
+            "afteragentthought",
+            pb::execute_hook_request::Request::AfterAgentThought(
+                pb::AfterAgentThoughtRequestQuery {
+                    text: thinking.to_string(),
+                    conversation_id: Some(conversation_id),
+                    ..Default::default()
+                },
+            ),
+        );
+    }
+
+    fn notify_response_hook(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let conversation_id = self.context.exec.conversation_id.clone();
+        self.notify_hook(
+            "afteragentresponse",
+            pb::execute_hook_request::Request::AfterAgentResponse(
+                pb::AfterAgentResponseRequestQuery {
+                    text: text.to_string(),
+                    conversation_id: Some(conversation_id),
+                    ..Default::default()
+                },
+            ),
+        );
+    }
+
+    /// Sends a notification hook (its answer is ignored) when the client has
+    /// that step configured.
+    fn notify_hook(&mut self, step: &str, request: pb::execute_hook_request::Request) {
+        if !self
+            .context
+            .exec
+            .hooks
+            .iter()
+            .any(|configured| configured.eq_ignore_ascii_case(step))
+        {
+            return;
+        }
+        let hook = crate::run::HookId(self.next_hook_id);
+        self.next_hook_id = self.next_hook_id.wrapping_add(1);
+        let args = pb::ExecuteHookArgs {
+            request: Some(pb::ExecuteHookRequest {
+                request: Some(request),
+            }),
+        };
+        if let Err(error) = self.handle.emit(&pb::AgentServerMessage {
+            ttft_breakdown: None,
+            message: Some(pb::agent_server_message::Message::ExecServerMessage(
+                pb::ExecServerMessage {
+                    id: hook.0,
+                    message: Some(pb::exec_server_message::Message::ExecuteHookArgs(args)),
+                    ..Default::default()
+                },
+            )),
+        }) {
+            tracing::debug!(hook = hook.0, step, %error, "could not send a notification hook");
+        }
     }
 
     /// Runs the client's PreToolUse hook for one call and returns its answer.
