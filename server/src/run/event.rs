@@ -58,6 +58,11 @@ pub enum RunOutcome {
     Failed(RunFailure),
 }
 
+/// Identifies one outstanding hook request. The client echoes it back with the
+/// hook result so a late answer cannot be applied to a newer request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HookId(pub u32);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommitCause {
     InitialMessages,
@@ -136,5 +141,11 @@ pub enum RunEvent {
         calls: Vec<ToolCall>,
     },
     MessagesCommitted(MessagesCommitted),
+    /// Ask the client to run the Stop hook. The reply arrives as
+    /// `RunCommand::HookResult`.
+    ExecuteHook {
+        hook: HookId,
+        loop_count: u32,
+    },
     Ended(RunOutcome),
 }

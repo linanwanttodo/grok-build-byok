@@ -70,6 +70,8 @@ pub struct ExecContext {
     pub auto_review: Option<AutoReviewContext>,
     pub tool_schemas: HashMap<String, serde_json::Value>,
     pub agent_session_id: Option<String>,
+    /// Hook steps the client reports as configured, e.g. "stop".
+    pub hooks: Vec<String>,
     pub goal: GoalHandle,
 }
 

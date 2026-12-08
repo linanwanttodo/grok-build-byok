@@ -59,6 +59,7 @@ fn exec_context() -> ExecContext {
         mcp_routes: std::collections::HashMap::new(),
         auto_review: None,
         agent_session_id: None,
+        hooks: Vec::new(),
         goal: Default::default(),
     }
 }

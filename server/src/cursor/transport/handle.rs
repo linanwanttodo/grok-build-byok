@@ -1,12 +1,16 @@
 //! Provides the request-scoped input, subscription, and terminal interface.
 
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicI64, AtomicU64, Ordering},
         Arc, OnceLock,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+use futures_util::FutureExt;
+use tokio::sync::Mutex;
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -42,6 +46,16 @@ pub struct TransportHandle {
     disconnect: CancellationToken,
     pending_disconnect: Arc<parking_lot::Mutex<Option<(u64, CancellationToken)>>>,
     disconnect_generation: Arc<AtomicU64>,
+    hooks: HookWaiters,
+}
+
+/// Outstanding hook requests, keyed by the exec id the client echoes back.
+type HookWaiters = Arc<Mutex<HashMap<u32, tokio::sync::oneshot::Sender<HookOutcome>>>>;
+
+/// What the client answered for one hook.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HookOutcome {
+    pub followup_message: Option<String>,
 }
 
 impl TransportHandle {
@@ -63,7 +77,35 @@ impl TransportHandle {
             disconnect: CancellationToken::new(),
             pending_disconnect: Arc::new(parking_lot::Mutex::new(None)),
             disconnect_generation: Arc::new(AtomicU64::new(0)),
+            hooks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Registers interest in the answer to hook `id`. Returns false when the
+    /// transport has already ended, in which case no answer will ever arrive.
+    pub(crate) async fn register_hook(
+        &self,
+        id: u32,
+        sender: tokio::sync::oneshot::Sender<HookOutcome>,
+    ) -> bool {
+        if self.lifecycle.wait_closed().now_or_never().is_some() {
+            return false;
+        }
+        self.hooks.lock().await.insert(id, sender);
+        true
+    }
+
+    pub(crate) async fn unregister_hook(&self, id: u32) {
+        self.hooks.lock().await.remove(&id);
+    }
+
+    /// Delivers a hook answer. Returns false when the id is unknown or the
+    /// waiter already timed out.
+    pub(crate) async fn complete_hook(&self, id: u32, outcome: HookOutcome) -> bool {
+        let Some(sender) = self.hooks.lock().await.remove(&id) else {
+            return false;
+        };
+        sender.send(outcome).is_ok()
     }
 
     pub fn request_id(&self) -> &str {

@@ -85,6 +85,7 @@ pub(super) async fn execute(
             command = client.commands.recv() => command,
         };
         match command {
+            Some(RunCommand::HookResult(_)) => {}
             Some(RunCommand::ToolResult(result)) => {
                 let call_id = result.call_id.clone();
                 if completed_call_ids.contains(&call_id) {

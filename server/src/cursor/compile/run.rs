@@ -458,6 +458,7 @@ pub(crate) async fn prepare(
             initial_messages,
             action,
             base_checkpoint_id,
+            hooks: exec.hooks.clone(),
         },
         CursorRunContext {
             request_id: request_id.into(),
@@ -794,6 +795,11 @@ fn exec_context(
             .map(|env| env.terminals_folder.clone())
             .unwrap_or_default(),
         admin_command_denylist: request_context.admin_command_denylist.clone(),
+        hooks: request_context
+            .hooks_config
+            .as_ref()
+            .map(|config| config.configured_steps.clone())
+            .unwrap_or_default(),
         mcp_routes: context::meta_mcp_routes(request_context),
         auto_review,
         tool_schemas: tools

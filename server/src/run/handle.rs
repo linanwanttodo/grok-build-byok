@@ -138,6 +138,17 @@ impl RunHandle {
         })
     }
 
+    /// Delivers the client's answer to a hook request. A follow-up message
+    /// means the user asked for more work before the run may end.
+    pub async fn hook_result(&self, hook: super::HookId, followup_message: Option<String>) {
+        let _ = self
+            .commands
+            .send(RunCommand::HookResult(super::HookResult {
+                hook,
+                followup_message,
+            }));
+    }
+
     pub async fn tool_result(&self, result: ToolResult) -> CommandResult {
         self.phase.with_phase(|phase| match phase {
             RunPhase::Running if self.commands.send(RunCommand::ToolResult(result)).is_ok() => {

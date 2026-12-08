@@ -117,6 +117,7 @@ async fn scenario_repeated_failure_governs_the_run() {
         )],
         action: RunAction::Start,
         base_checkpoint_id: base,
+        hooks: Vec::new(),
     };
 
     let provider = FakeProvider::default();

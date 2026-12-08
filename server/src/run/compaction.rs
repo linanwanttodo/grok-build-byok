@@ -428,6 +428,7 @@ mod tests {
             initial_messages: Vec::new(),
             action: RunAction::Start,
             base_checkpoint_id: CheckpointId(1),
+            hooks: Vec::new(),
         }
     }
 

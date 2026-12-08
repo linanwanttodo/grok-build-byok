@@ -82,6 +82,7 @@ async fn prepared_run(store: &Store) -> PreparedRun {
         initial_messages: vec![user_message()],
         action: RunAction::Start,
         base_checkpoint_id,
+        hooks: Vec::new(),
     }
 }
 

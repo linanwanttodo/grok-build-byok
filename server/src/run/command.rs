@@ -4,6 +4,8 @@ use tokio::sync::oneshot;
 
 use crate::model::{CanonicalMessage, ToolResult};
 
+use super::HookId;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandResult {
     Applied,
@@ -27,8 +29,15 @@ impl MessageBatch {
 }
 
 #[derive(Debug)]
+pub struct HookResult {
+    pub hook: HookId,
+    pub followup_message: Option<String>,
+}
+
+#[derive(Debug)]
 pub enum RunCommand {
     ToolResult(ToolResult),
+    HookResult(HookResult),
     InsertMessages(MessageBatch),
     BreakMessages(MessageBatch),
     Cancel,

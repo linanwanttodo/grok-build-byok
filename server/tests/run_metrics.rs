@@ -43,6 +43,7 @@ async fn a_run_persists_its_loop_metrics() {
         )],
         action: RunAction::Start,
         base_checkpoint_id: base,
+        hooks: Vec::new(),
     };
 
     let provider = FakeProvider::default();

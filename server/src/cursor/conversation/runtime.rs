@@ -260,6 +260,29 @@ impl ConversationRuntime {
                                         if context_sync.handle_client(&message).await {
                                             continue;
                                         }
+                                        if let Some(
+                                            pb::exec_client_message::Message::ExecuteHookResult(
+                                                result,
+                                            ),
+                                        ) = &message.message
+                                        {
+                                            let followup = hook_followup(result);
+                                            let delivered = handle
+                                                .complete_hook(
+                                                    message.id,
+                                                    crate::cursor::transport::HookOutcome {
+                                                        followup_message: followup,
+                                                    },
+                                                )
+                                                .await;
+                                            if !delivered {
+                                                tracing::debug!(
+                                                    id = message.id,
+                                                    "ignoring hook result with no waiter"
+                                                );
+                                            }
+                                            continue;
+                                        }
                                         let Some(generation) = current.as_ref() else {
                                             continue;
                                         };
@@ -1158,6 +1181,19 @@ fn runtime_action_name(action: &pb::conversation_action::Action) -> &'static str
         Action::GoalContinuationAction(_) => "GoalContinuationAction",
         Action::InjectContextAction(_) => "InjectContextAction",
     }
+}
+
+/// Reads the follow-up message out of a Stop hook result, if the client sent one.
+fn hook_followup(result: &pb::ExecuteHookResult) -> Option<String> {
+    let response = result.response.as_ref()?;
+    let Some(pb::execute_hook_response::Response::Stop(stop)) = &response.response else {
+        return None;
+    };
+    stop.followup_message
+        .as_deref()
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .map(str::to_string)
 }
 
 #[cfg(test)]

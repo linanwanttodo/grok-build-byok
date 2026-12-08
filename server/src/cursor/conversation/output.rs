@@ -255,6 +255,9 @@ impl ConversationOutput {
                     return Err(Error::Protocol("core event channel closed".into()));
                 }
                 Input::Event(Some(event)) => match event {
+                    RunEvent::ExecuteHook { hook, loop_count } => {
+                        self.ask_hook(hook, loop_count);
+                    }
                     RunEvent::AutoCompactionStarted => {
                         self.handle.emit(&events::summary_started())?;
                     }
@@ -868,6 +871,75 @@ impl ConversationOutput {
             },
         )
         .await
+    }
+
+    /// Runs the client's Stop hook off the event loop and reports the answer
+    /// back to the Run, so a user hook can ask for more work before the run
+    /// ends.
+    fn ask_hook(&self, hook: crate::run::HookId, loop_count: u32) {
+        // No Stop hook configured: answer immediately instead of waiting for a
+        // client that will never reply.
+        if !self
+            .context
+            .exec
+            .hooks
+            .iter()
+            .any(|step| step.eq_ignore_ascii_case("stop"))
+        {
+            let run = self.run.clone();
+            tokio::spawn(async move { run.hook_result(hook, None).await });
+            return;
+        }
+        let handle = self.handle.clone();
+        let run = self.run.clone();
+        let conversation_id = self.context.exec.conversation_id.clone();
+        tokio::spawn(async move {
+            let request = pb::StopRequestQuery {
+                status: "success".into(),
+                loop_count: loop_count as i32,
+                conversation_id: Some(conversation_id),
+                ..Default::default()
+            };
+            let args = pb::ExecuteHookArgs {
+                request: Some(pb::ExecuteHookRequest {
+                    request: Some(pb::execute_hook_request::Request::Stop(request)),
+                }),
+            };
+            let (sender, receiver) = oneshot::channel();
+            if !handle.register_hook(hook.0, sender).await {
+                run.hook_result(hook, None).await;
+                return;
+            }
+            if handle
+                .emit(&pb::AgentServerMessage {
+                    ttft_breakdown: None,
+                    message: Some(pb::agent_server_message::Message::ExecServerMessage(
+                        pb::ExecServerMessage {
+                            id: hook.0,
+                            message: Some(pb::exec_server_message::Message::ExecuteHookArgs(args)),
+                            ..Default::default()
+                        },
+                    )),
+                })
+                .is_err()
+            {
+                handle.unregister_hook(hook.0).await;
+                run.hook_result(hook, None).await;
+                return;
+            }
+            let cancellation = handle.disconnect_token();
+            let outcome = tokio::select! {
+                outcome = receiver => outcome.ok(),
+                _ = cancellation.cancelled() => None,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
+                    handle.unregister_hook(hook.0).await;
+                    tracing::warn!(hook = hook.0, "the client did not answer the Stop hook in time");
+                    None
+                }
+            };
+            run.hook_result(hook, outcome.and_then(|outcome| outcome.followup_message))
+                .await;
+        });
     }
 
     async fn forward_injection(

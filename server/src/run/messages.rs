@@ -49,6 +49,7 @@ pub(super) fn drain_accepted(client: &mut RunPort) -> Result<Vec<MessageBatch>, 
             }
             Ok(RunCommand::Cancel) => return Err(RunOutcome::Cancelled),
             Ok(RunCommand::ToolResult(_)) => {}
+            Ok(RunCommand::HookResult(_)) => {}
             Err(tokio::sync::mpsc::error::TryRecvError::Empty) => return Ok(messages),
             Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
                 return Err(client_failure())

@@ -17,8 +17,8 @@ use super::{
     consume_model_cycle,
     governor::{GovernorLimits, RunGovernor},
     model_retry::{retry_delay, should_retry},
-    CommitBarrier, CommitCause, MessagesCommitted, RunCommand, RunEvent, RunFailure, RunOutcome,
-    RunPort,
+    CommitBarrier, CommitCause, MessageBatch, MessagesCommitted, RunCommand, RunEvent, RunFailure,
+    RunOutcome, RunPort,
 };
 
 pub struct RunEngine {
@@ -31,6 +31,12 @@ pub struct RunEngine {
 /// finished (for example after a cancelled follow-up).
 const CONTINUE_MESSAGE_ID: &str = "runtime:continue";
 const CONTINUE_INSTRUCTION: &str = "Continue from where you left off.";
+/// The client's Stop hook may ask for more work; Cursor caps how many times a
+/// single Run restarts for that follow-up.
+const MAX_STOP_HOOK_LOOPS: u32 = 3;
+/// Hook ids share the wire `id` space with tool calls; start well above the
+/// small integers tool dispatchers hand out.
+const HOOK_ID_BASE: u32 = 0x8000_0000;
 
 impl RunEngine {
     pub fn new(store: Store, provider: Arc<dyn Provider>) -> Self {
@@ -203,6 +209,12 @@ impl RunEngine {
             Ok(settings) => Some(settings.compact_at_percent),
             Err(error) => return (RunOutcome::Failed(error.into()), usage),
         };
+        let mut stop_hook_loops = 0_u32;
+        let mut next_hook_id = HOOK_ID_BASE;
+        let stop_hook_configured = prepared
+            .hooks
+            .iter()
+            .any(|hook| hook.eq_ignore_ascii_case("stop"));
         'model: loop {
             if cancellation.is_cancelled() {
                 return (RunOutcome::Cancelled, usage);
@@ -338,6 +350,7 @@ impl RunEngine {
                                         usage,
                                     );
                                 }
+                                Some(RunCommand::HookResult(_)) => continue,
                                 None => {
                                     cycle_cancellation.cancel();
                                     let _ = cycle.await;
@@ -523,6 +536,7 @@ impl RunEngine {
                                                 usage,
                                             );
                                         }
+                                        Some(RunCommand::HookResult(_)) => continue,
                                         None => return (client_failure(), usage),
                                     };
                                     if emit(client, RunEvent::CycleInterrupted).await.is_err() {
@@ -680,7 +694,28 @@ impl RunEngine {
             }
 
             if cycle.calls.is_empty() {
-                if let Some(reminder) = governor.final_completion_reminder() {
+                let completion_reminder = governor.final_completion_reminder();
+                // Either branch below may restart the model loop, so accepted
+                // user messages must be committed before they leave scope.
+                if (completion_reminder.is_some()
+                    || (stop_hook_configured && stop_hook_loops < MAX_STOP_HOOK_LOOPS))
+                    && !pending_insertions.is_empty()
+                {
+                    checkpoint = match super::messages::append_batches(
+                        &self.store,
+                        prepared,
+                        client,
+                        cancellation,
+                        checkpoint,
+                        std::mem::take(&mut pending_insertions),
+                    )
+                    .await
+                    {
+                        Ok((checkpoint, _)) => checkpoint,
+                        Err(outcome) => return (outcome, usage),
+                    };
+                }
+                if let Some(reminder) = completion_reminder {
                     let event_id = format!(
                         "governor-verify:{}:{}",
                         prepared.run_id,
@@ -707,6 +742,60 @@ impl RunEngine {
                         Err(error) => return (RunOutcome::Failed(error.into()), usage),
                     };
                     continue 'model;
+                }
+                if stop_hook_configured && stop_hook_loops < MAX_STOP_HOOK_LOOPS {
+                    let followup = match ask_stop_hook(
+                        client,
+                        cancellation,
+                        &mut next_hook_id,
+                        stop_hook_loops,
+                        &mut pending_insertions,
+                    )
+                    .await
+                    {
+                        Ok(followup) => followup,
+                        Err(outcome) => return (outcome, usage),
+                    };
+                    if let Some(followup) = followup {
+                        stop_hook_loops += 1;
+                        if !pending_insertions.is_empty() {
+                            checkpoint = match super::messages::append_batches(
+                                &self.store,
+                                prepared,
+                                client,
+                                cancellation,
+                                checkpoint,
+                                std::mem::take(&mut pending_insertions),
+                            )
+                            .await
+                            {
+                                Ok((checkpoint, _)) => checkpoint,
+                                Err(outcome) => return (outcome, usage),
+                            };
+                        }
+                        let event_id = format!("stop-hook:{}:{}", prepared.run_id, stop_hook_loops);
+                        let mut reminder = CanonicalMessage::text(
+                            format!("runtime:{event_id}"),
+                            Role::User,
+                            Origin::Runtime,
+                            followup,
+                        );
+                        reminder.runtime_event_id = Some(event_id);
+                        checkpoint = match self
+                            .store
+                            .append_checkpoint(
+                                &prepared.conversation_id,
+                                &prepared.run_id,
+                                checkpoint,
+                                &[reminder],
+                            )
+                            .await
+                        {
+                            Ok(checkpoint) => checkpoint,
+                            Err(error) => return (RunOutcome::Failed(error.into()), usage),
+                        };
+                        continue 'model;
+                    }
                 }
                 let assistant = CanonicalMessage {
                     message_id: format!("{}:assistant:{provider_call_index}", prepared.run_id),
@@ -926,6 +1015,7 @@ impl RunEngine {
                                 "received a tool result while automatic compaction was running".into(),
                             )));
                         }
+                        Some(RunCommand::HookResult(_)) => {}
                         None => {
                             cycle_cancellation.cancel();
                             let _ = cycle.await;
@@ -1141,5 +1231,51 @@ fn failure_message(failure: &RunFailure) -> String {
         | RunFailure::Provider(message)
         | RunFailure::Store(message)
         | RunFailure::Client(message) => message.clone(),
+    }
+}
+
+/// Asks the client to run its Stop hook and returns the follow-up message, if
+/// the user's hook asked for more work.
+async fn ask_stop_hook(
+    client: &mut RunPort,
+    cancellation: &CancellationToken,
+    next_hook_id: &mut u32,
+    loop_count: u32,
+    pending_insertions: &mut Vec<MessageBatch>,
+) -> std::result::Result<Option<String>, RunOutcome> {
+    let hook = super::HookId(*next_hook_id);
+    *next_hook_id = next_hook_id.wrapping_add(1);
+    if emit(client, RunEvent::ExecuteHook { hook, loop_count })
+        .await
+        .is_err()
+    {
+        return Err(client_failure());
+    }
+    loop {
+        let command = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(RunOutcome::Cancelled),
+            command = client.commands.recv() => command,
+        };
+        match command {
+            Some(RunCommand::HookResult(result)) => {
+                if result.hook == hook {
+                    return Ok(result.followup_message);
+                }
+            }
+            // User messages arriving while the hook runs belong to the
+            // conversation; commit them with the rest of the turn.
+            Some(RunCommand::InsertMessages(insertion))
+            | Some(RunCommand::BreakMessages(insertion)) => {
+                pending_insertions.push(insertion);
+            }
+            Some(RunCommand::Cancel) => return Err(RunOutcome::Cancelled),
+            Some(RunCommand::ToolResult(_)) => {
+                return Err(RunOutcome::Failed(RunFailure::Protocol(
+                    "received a tool result while waiting for the Stop hook".into(),
+                )))
+            }
+            None => return Err(client_failure()),
+        }
     }
 }

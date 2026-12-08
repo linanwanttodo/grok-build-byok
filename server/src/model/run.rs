@@ -67,4 +67,6 @@ pub struct PreparedRun {
     pub initial_messages: Vec<CanonicalMessage>,
     pub action: RunAction,
     pub base_checkpoint_id: CheckpointId,
+    /// Hook steps the client reports as configured, e.g. "stop".
+    pub hooks: Vec<String>,
 }
