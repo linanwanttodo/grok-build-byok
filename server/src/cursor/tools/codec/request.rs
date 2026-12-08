@@ -130,17 +130,38 @@ pub fn request(id: u32, call: &ToolCall, context: &ExecContext) -> Result<pb::Ag
             tool_call_id: call.call_id.clone(),
         }),
         "task" => {
-            let resume = optional_string("resume");
+            let resume = optional_string("resume")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(|value| {
+                    if value.eq_ignore_ascii_case("self") {
+                        "self".to_string()
+                    } else {
+                        value
+                    }
+                });
+            let resuming_existing = resume
+                .as_deref()
+                .is_some_and(|value| !value.eq_ignore_ascii_case("self"));
+            let model_id = if resuming_existing {
+                // Cursor's Task contract omits `model` on resume; a literal
+                // `inherit` or whitespace is also a model-less resume.
+                optional_string("model")
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("inherit"))
+                    .unwrap_or_default()
+            } else {
+                let model = string("model")?;
+                let model = model.trim();
+                if model.is_empty() || model.eq_ignore_ascii_case("inherit") {
+                    return Err(Error::Protocol(format!("{} is missing model", call.name)));
+                }
+                model.to_string()
+            };
             Message::SubagentArgs(pb::SubagentArgs {
                 tool_call_id: call.call_id.clone(),
                 subagent_type: optional_string("subagent_type").unwrap_or_default(),
-                // Cursor's Task contract omits `model` on resume; the agent
-                // keeps its prior model. New tasks still require one.
-                model_id: if resume.is_some() {
-                    optional_string("model").unwrap_or_default()
-                } else {
-                    string("model")?
-                },
+                model_id,
                 prompt: string("prompt")?,
                 readonly: false,
                 resume_agent_id: resume,

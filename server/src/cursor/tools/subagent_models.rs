@@ -112,7 +112,13 @@ impl SubagentModelChoices {
             let mut alias = if !reserved && counts.get(&key).copied().unwrap_or_default() == 1 {
                 base.clone()
             } else if let Some(group) = model.group_name.as_deref().and_then(clean_label) {
-                format!("{base} ({group})")
+                // Qualify a duplicated base+group alias with the hash so two
+                // models sharing a group still read distinctly.
+                if used.contains(&format!("{base} ({group})").to_ascii_lowercase()) {
+                    format!("{base} ({group}) ({})", short_hash(&model.model_hash))
+                } else {
+                    format!("{base} ({group})")
+                }
             } else {
                 format!("{base} ({})", short_hash(&model.model_hash))
             };
@@ -614,5 +620,114 @@ mod tests {
             resolve(&models, "Claude 5.5 Sonnet").unwrap(),
             "0b9f3dcf3d1bcef5"
         );
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::*;
+    use crate::model::ModelType;
+
+    fn config(hash: &str, display_name: &str, group_name: Option<&str>) -> ModelConfig {
+        ModelConfig {
+            model_hash: hash.into(),
+            sort_order: 0,
+            display_name: display_name.into(),
+            group_name: group_name.map(str::to_string),
+            model_type: ModelType::OpenAi,
+            base_url: "https://example.com".into(),
+            use_full_url: false,
+            api_key: String::new(),
+            tooltip_data: String::new(),
+            model_id: display_name.into(),
+            reasoning_effort: None,
+            openai_endpoint: crate::model::OPENAI_CHAT_ENDPOINT.into(),
+            openai_extra_params_enabled: false,
+            openai_extra_params: serde_json::json!({}),
+            custom_headers_enabled: false,
+            custom_headers: serde_json::json!({}),
+            anthropic_extra_params_enabled: false,
+            anthropic_extra_params: serde_json::json!({}),
+            context_window_tokens: None,
+            max_completion_tokens: None,
+            anthropic_max_tokens: None,
+            anthropic_thinking_effort: None,
+            thinking_budget_tokens: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn duplicate_display_names_disambiguate_by_group_or_hash() {
+        let choices = SubagentModelChoices::from_models(&[
+            config("aaaaaaaa", "Qwen", None),
+            config("bbbbbbbb", "Qwen", Some("OpenRouter")),
+            config("cccccccc", "DeepSeek", None),
+        ]);
+        let aliases = choices
+            .choices()
+            .iter()
+            .map(|choice| choice.alias.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(aliases, ["DeepSeek", "Qwen (aaaaaa)", "Qwen (OpenRouter)"]);
+    }
+
+    #[test]
+    fn duplicate_group_aliases_stay_unique() {
+        let choices = SubagentModelChoices::from_models(&[
+            config("aaaaaaaa", "Qwen", Some("Group")),
+            config("bbbbbbbb", "Qwen", Some("Group")),
+        ]);
+        let mut aliases = choices
+            .choices()
+            .iter()
+            .map(|choice| choice.alias.to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        aliases.sort();
+        aliases.dedup();
+        assert_eq!(aliases.len(), 2, "{aliases:?}");
+    }
+
+    #[test]
+    fn resolves_aliases_and_hashes_case_insensitively() {
+        let choices = SubagentModelChoices::from_models(&[
+            config("aaaaaaaa", "Qwen", None),
+            config("bbbbbbbb", "DeepSeek", None),
+        ]);
+        assert_eq!(choices.resolve("qwen"), Some("aaaaaaaa"));
+        assert_eq!(choices.resolve(" AAAAAAAA "), Some("aaaaaaaa"));
+        assert_eq!(choices.resolve("unknown"), None);
+    }
+
+    #[test]
+    fn reserved_inherit_alias_is_disambiguated() {
+        let choices = SubagentModelChoices::from_models(&[config("aaaaaaaa", "inherit", None)]);
+        assert_eq!(choices.resolve("inherit"), None);
+        assert_eq!(choices.resolve("inherit (aaaaaa)"), Some("aaaaaaaa"));
+    }
+
+    #[test]
+    fn renders_a_stable_section_and_explains_the_fallback() {
+        let choices = SubagentModelChoices::from_models(&[config("aaaaaaaa", "Qwen", None)]);
+        let section = choices.section().expect("section");
+        assert!(section.starts_with("<available_subagent_models>"));
+        assert!(section.contains("- Qwen\n"));
+        assert!(section.ends_with("</available_subagent_models>"));
+
+        let empty = SubagentModelChoices::default();
+        assert!(empty.section().is_none());
+        assert!(empty
+            .invalid_model_message("Qwen")
+            .contains("No configured subagent models"));
+    }
+
+    #[test]
+    fn aliases_neutralize_prompt_delimiters() {
+        let choices =
+            SubagentModelChoices::from_models(&[config("aaaaaaaa", "  <Qwen & Co>\n", None)]);
+        let section = choices.section().expect("section");
+        assert!(!section.contains("<Qwen"), "{section}");
+        assert!(section.contains("Qwen"), "{section}");
     }
 }

@@ -189,7 +189,11 @@ pub(crate) async fn prepare(
         apply_subagent_model(&mut model, selection);
     }
     let dynamic = context::dynamic_mcp(request, &request_context)?;
-    let subagent_model_choices = {
+    // Compaction rewrites history rather than dispatching tools, so the
+    // subagent catalog would only add noise to the summary prompt.
+    let subagent_model_choices = if compacting {
+        crate::cursor::tools::subagent_models::SubagentModelChoices::default()
+    } else {
         let models = store.models().await?;
         crate::cursor::tools::subagent_models::SubagentModelChoices::from_models(&models)
     };
