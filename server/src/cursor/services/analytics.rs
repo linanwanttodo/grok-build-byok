@@ -24,6 +24,9 @@ const AGENT_GOAL_CONTINUATION_GATE: &str = "agent_goal_continuation";
 /// The local agent Tool generator only exposes CreateGoal/UpdateGoal when this
 /// feature flag is on.
 const ENABLE_GOAL_TOOLS_GATE: &str = "enableGoalTools";
+/// Statsig treats gates missing from the local bootstrap as false, so the local
+/// agent host must opt into interrupting a running subagent explicitly.
+const SUBAGENT_SUPPORT_INTERRUPT_GATE: &str = "subagent_support_interrupt";
 /// The client-owned agent loop sends RunInference rather than AgentRunRequest
 /// over BidiAppend.
 const AGENT_HOST_LOCAL_LOOP_GATE: &str = "agent_host_local_loop";
@@ -181,6 +184,7 @@ fn enable_agent_retries(config: &mut Value) -> Result<()> {
         MCP_INPUT_SCHEMA_JSON_GATE,
         AGENT_GOAL_CONTINUATION_GATE,
         ENABLE_GOAL_TOOLS_GATE,
+        SUBAGENT_SUPPORT_INTERRUPT_GATE,
         AGENT_HOST_LOCAL_LOOP_GATE,
         MOLTEN_I18N_GATE,
     ]
@@ -265,6 +269,9 @@ mod tests {
         assert_eq!(gates[META_MCP_TOOL_GATE]["value"], true);
         assert_eq!(gates[AGENT_HOST_LOCAL_LOOP_GATE]["value"], true);
         assert_eq!(gates[AGENT_GOAL_CONTINUATION_GATE]["value"], true);
+        // Statsig reads a missing gate as false, which blocks subagent
+        // resume-with-interrupt.
+        assert_eq!(gates[SUBAGENT_SUPPORT_INTERRUPT_GATE]["value"], true);
         // Missing this gate hides the Agents window language switcher.
         assert_eq!(gates[MOLTEN_I18N_GATE]["value"], true);
         // Cursor's own agent host and its WebSocket transport bypass the local
