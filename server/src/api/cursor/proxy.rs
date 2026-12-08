@@ -429,6 +429,35 @@ mod local_account_fallback_tests {
         headers
     }
 
+    #[test]
+    fn only_the_local_refresh_token_is_answered_locally() {
+        let local = crate::local_app::local_cursor_token().unwrap();
+        let grant = |token: &str| {
+            Bytes::from(format!(
+                "grant_type=refresh_token&refresh_token={}&client_id=cursor-client",
+                token
+            ))
+        };
+        assert!(is_local_refresh_grant(&grant(&local)));
+        assert!(is_local_refresh_grant(&grant(&local.replace('+', "%2B"))));
+        assert!(!is_local_refresh_grant(&grant("official-refresh-token")));
+        assert!(!is_local_refresh_grant(&Bytes::from(
+            "grant_type=authorization_code&code=abc"
+        )));
+        assert!(!is_local_refresh_grant(&Bytes::from("garbage")));
+    }
+
+    #[tokio::test]
+    async fn the_local_oauth_response_carries_a_usable_session() {
+        let response = local_oauth_token_response().unwrap();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["token_type"], "Bearer");
+        let token = value["access_token"].as_str().unwrap();
+        assert_eq!(token, crate::local_app::local_cursor_token().unwrap());
+        assert!(value["expires_in"].as_u64().unwrap() > 0);
+    }
+
     #[tokio::test]
     async fn grpc_paths_answer_with_an_empty_proto_body() {
         let response = local_account_fallback(

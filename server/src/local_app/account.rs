@@ -308,6 +308,10 @@ async fn write_local_rows(
 mod tests {
     use super::*;
 
+    /// The active-session flag is process-global; tests that assert on it must
+    /// not interleave with each other.
+    static SESSION_FLAG_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn profile() -> LocalCursorAccount {
         LocalCursorAccount {
             display_name: "Local Dev".into(),
@@ -490,7 +494,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn injection_pins_the_signed_in_identity_for_the_glass_window() {
+        let _guard = SESSION_FLAG_LOCK.lock().await;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        let mut connection = connect(&path).await.unwrap();
+        for key in ["glass.lastSignedInAuthId", "adminSettings.cachedAuthId"] {
+            sqlx::query("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?, ?)")
+                .bind(key)
+                .bind("github|user_old")
+                .execute(&mut connection)
+                .await
+                .unwrap();
+        }
+        drop(connection);
+
+        inject_if_missing(&path, &profile()).await.unwrap();
+
+        for key in ["glass.lastSignedInAuthId", "adminSettings.cachedAuthId"] {
+            assert_eq!(value(&path, key).await.as_deref(), Some(SUBJECT), "{key}");
+        }
+    }
+
+    #[tokio::test]
     async fn the_active_session_flag_follows_the_state_database() {
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         inject_if_missing(&path, &profile()).await.unwrap();
