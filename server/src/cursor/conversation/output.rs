@@ -255,8 +255,8 @@ impl ConversationOutput {
                     return Err(Error::Protocol("core event channel closed".into()));
                 }
                 Input::Event(Some(event)) => match event {
-                    RunEvent::ExecuteHook { hook, loop_count } => {
-                        self.ask_hook(hook, loop_count);
+                    RunEvent::ExecuteHook { hook, request } => {
+                        self.ask_hook(hook, request);
                     }
                     RunEvent::AutoCompactionStarted => {
                         self.handle.emit(&events::summary_started())?;
@@ -873,18 +873,21 @@ impl ConversationOutput {
         .await
     }
 
-    /// Runs the client's Stop hook off the event loop and reports the answer
-    /// back to the Run, so a user hook can ask for more work before the run
-    /// ends.
-    fn ask_hook(&self, hook: crate::run::HookId, loop_count: u32) {
-        // No Stop hook configured: answer immediately instead of waiting for a
-        // client that will never reply.
+    /// Runs one client hook off the event loop and reports the answer back to
+    /// the Run, so a user hook can change what happens next.
+    fn ask_hook(&self, hook: crate::run::HookId, request: crate::run::HookRequest) {
+        let step = match &request {
+            crate::run::HookRequest::Stop { .. } => "stop",
+            crate::run::HookRequest::PreCompact(_) => "precompact",
+        };
+        // Answer immediately when the client never configured this hook, so
+        // the Run does not wait for a reply that will never arrive.
         if !self
             .context
             .exec
             .hooks
             .iter()
-            .any(|step| step.eq_ignore_ascii_case("stop"))
+            .any(|configured| configured.eq_ignore_ascii_case(step))
         {
             let run = self.run.clone();
             tokio::spawn(async move { run.hook_result(hook, None).await });
@@ -894,15 +897,32 @@ impl ConversationOutput {
         let run = self.run.clone();
         let conversation_id = self.context.exec.conversation_id.clone();
         tokio::spawn(async move {
-            let request = pb::StopRequestQuery {
-                status: "success".into(),
-                loop_count: loop_count as i32,
-                conversation_id: Some(conversation_id),
-                ..Default::default()
+            let request = match request {
+                crate::run::HookRequest::Stop { loop_count } => {
+                    pb::execute_hook_request::Request::Stop(pb::StopRequestQuery {
+                        status: "success".into(),
+                        loop_count: loop_count as i32,
+                        conversation_id: Some(conversation_id),
+                        ..Default::default()
+                    })
+                }
+                crate::run::HookRequest::PreCompact(query) => {
+                    pb::execute_hook_request::Request::PreCompact(pb::PreCompactRequestQuery {
+                        trigger: query.trigger.into(),
+                        context_usage_percent: f64::from(query.context_usage_percent),
+                        context_tokens: query.context_tokens as i64,
+                        context_window_size: query.context_window_tokens as i64,
+                        message_count: query.message_count as i32,
+                        messages_to_compact: query.messages_to_compact as i32,
+                        is_first_compaction: query.is_first_compaction,
+                        conversation_id: Some(conversation_id),
+                        ..Default::default()
+                    })
+                }
             };
             let args = pb::ExecuteHookArgs {
                 request: Some(pb::ExecuteHookRequest {
-                    request: Some(pb::execute_hook_request::Request::Stop(request)),
+                    request: Some(request),
                 }),
             };
             let (sender, receiver) = oneshot::channel();
@@ -937,7 +957,7 @@ impl ConversationOutput {
                     None
                 }
             };
-            run.hook_result(hook, outcome.and_then(|outcome| outcome.followup_message))
+            run.hook_result(hook, outcome.and_then(|outcome| outcome.response))
                 .await;
         });
     }

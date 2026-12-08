@@ -1,6 +1,6 @@
-//! Stop-hook behavior: when the client's Stop hook asks for more work, the
-//! Run re-enters the model loop with the follow-up appended as a new message,
-//! and the number of restarts stays capped.
+//! Hook behavior: a Stop follow-up re-enters the model loop, the restart
+//! count stays capped, and a PreCompact hook can shape the compaction
+//! instructions.
 
 #[path = "support/fake_provider.rs"]
 mod fake_provider;
@@ -16,7 +16,7 @@ use cursor_server::{
         PreparedRun, PromptSpec, Role, RunAction, RunId, RunKind,
     },
     provider::{FinishReason, ModelEvent},
-    run::{channel, CommandResult, RunEngine, RunEvent, RunOutcome},
+    run::{channel, CommandResult, HookResponse, RunEngine, RunEvent, RunOutcome},
     store::Store,
 };
 
@@ -53,6 +53,34 @@ async fn prepared_run(store: &Store) -> PreparedRun {
         action: RunAction::Start,
         base_checkpoint_id,
         hooks: vec!["stop".into()],
+    }
+}
+
+async fn compact_run(store: &Store) -> PreparedRun {
+    let conversation_id = ConversationId::new("conversation-precompact");
+    let base_checkpoint_id = store.ensure_conversation(&conversation_id).await.unwrap();
+    PreparedRun {
+        run_id: RunId::new("run-precompact"),
+        cursor_request_id: None,
+        conversation_id,
+        kind: RunKind::Root,
+        model: ModelSpec::new("model"),
+        prompt: PromptSpec {
+            instructions: String::new(),
+            tools: Vec::new(),
+        },
+        initial_messages: vec![
+            CanonicalMessage::text("user-1", Role::User, Origin::User, "Summarize the change."),
+            CanonicalMessage::text(
+                "assistant-1",
+                Role::Assistant,
+                Origin::Assistant,
+                "Earlier work happened here.",
+            ),
+        ],
+        action: RunAction::Compact,
+        base_checkpoint_id,
+        hooks: vec!["precompact".into()],
     }
 }
 
@@ -112,7 +140,14 @@ async fn a_stop_hook_followup_restarts_the_model_loop() {
                 } else {
                     hook_answers.remove(0)
                 };
-                handle.hook_result(hook, followup).await;
+                handle
+                    .hook_result(
+                        hook,
+                        followup.map(|followup_message| HookResponse::Stop {
+                            followup_message: Some(followup_message),
+                        }),
+                    )
+                    .await;
                 // The commit of the inserted message raises its own barrier,
                 // so the answer is collected after the event loop drains.
                 pending_inserts.extend(insert);
@@ -184,7 +219,14 @@ async fn the_stop_hook_restart_count_is_capped() {
             RunEvent::MessagesCommitted(committed) => committed.barrier.complete(Ok(())),
             RunEvent::ExecuteHook { hook, .. } => {
                 hooks += 1;
-                handle.hook_result(hook, Some("Keep going.".into())).await;
+                handle
+                    .hook_result(
+                        hook,
+                        Some(HookResponse::Stop {
+                            followup_message: Some("Keep going.".into()),
+                        }),
+                    )
+                    .await;
             }
             _ => {}
         }
@@ -205,6 +247,73 @@ async fn the_stop_hook_restart_count_is_capped() {
         .filter(|message| message.message_id.starts_with("runtime:stop-hook:"))
         .count();
     assert_eq!(followups, 3);
+    drop(directory);
+}
+
+#[tokio::test]
+async fn a_precompact_hook_extends_the_summary_instructions() {
+    let (directory, store) = temp_store().await;
+    let provider = FakeProvider::default();
+    provider.push(text_events("## Goal\nKeep the refactor scoped."));
+
+    let (port, mut session, handle) = channel(RunId::new("run-precompact"), 512);
+    let engine = RunEngine::new(store.clone(), Arc::new(provider.clone()));
+    let prepared = compact_run(&store).await;
+    let engine_task =
+        tokio::spawn(async move { engine.run(prepared, port, CancellationToken::new()).await });
+
+    while let Some(event) = session.events.recv().await {
+        match event {
+            RunEvent::MessagesCommitted(committed) => committed.barrier.complete(Ok(())),
+            RunEvent::ExecuteHook { hook, .. } => {
+                handle
+                    .hook_result(
+                        hook,
+                        Some(HookResponse::PreCompact {
+                            user_message: Some("Keep the API names verbatim.".into()),
+                        }),
+                    )
+                    .await;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(engine_task.await.unwrap(), RunOutcome::Completed);
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1, "manual compaction makes one model call");
+    let instruction = requests[0]
+        .history
+        .last()
+        .and_then(|message| match &message.content {
+            cursor_server::model::ProjectedContent::Parts(parts) => Some(parts),
+            _ => None,
+        })
+        .expect("the compaction instruction closes the history");
+    let text = instruction
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(
+        text.contains("Keep the API names verbatim."),
+        "hook guidance must reach the summary prompt: {text}"
+    );
+
+    let messages = store
+        .load_current_messages(&ConversationId::new("conversation-precompact"))
+        .await
+        .unwrap();
+    assert!(messages.iter().any(|message| {
+        let MessageContent::Parts { parts } = &message.content else {
+            return false;
+        };
+        parts.iter().any(|part| {
+            matches!(part, ContentPart::Text { text } if text.contains("<conversation_summary>"))
+        })
+    }));
     drop(directory);
 }
 

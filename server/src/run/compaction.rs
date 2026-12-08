@@ -71,12 +71,25 @@ pub(super) fn is_context_overflow(message: &str) -> bool {
 pub(super) fn compaction_history(
     history: Vec<ProjectedMessage>,
     context_window: Option<u64>,
+    extra_instructions: Option<&str>,
 ) -> Vec<ProjectedMessage> {
     super::history::user_terminated(
         trim_to_context(history, context_window),
         "compaction:instruction",
-        INSTRUCTIONS,
+        &instruction_text(extra_instructions),
     )
+}
+
+/// The compaction instruction message; a client PreCompact hook may append
+/// guidance for this particular summary.
+pub(super) fn instruction_text(extra_instructions: Option<&str>) -> String {
+    match extra_instructions
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        Some(extra) => format!("{INSTRUCTIONS}\n\n{extra}"),
+        None => INSTRUCTIONS.to_string(),
+    }
 }
 
 fn trim_to_context(
@@ -542,11 +555,38 @@ mod tests {
     }
 
     #[test]
+    fn precompact_hook_instructions_extend_the_instruction_message() {
+        assert_eq!(instruction_text(None), INSTRUCTIONS);
+        assert_eq!(instruction_text(Some("  ")), INSTRUCTIONS);
+        let text = instruction_text(Some("Keep the API contract verbatim."));
+        assert!(text.starts_with(INSTRUCTIONS));
+        assert!(text.ends_with("Keep the API contract verbatim."));
+
+        let history = vec![user("u1", "question"), assistant("a1", "answer")];
+        let prepared = compaction_history(
+            history,
+            Some(200_000),
+            Some("Keep the API contract verbatim."),
+        );
+        let ProjectedContent::Parts(parts) = &prepared.last().unwrap().content else {
+            panic!("instruction message must be text");
+        };
+        let text = parts
+            .iter()
+            .filter_map(|part| match part {
+                ContentPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(text.contains("Keep the API contract verbatim."), "{text}");
+    }
+
+    #[test]
     fn compaction_history_always_ends_with_a_user_message() {
         // Providers reject an assistant-terminated history as a prefill, which
         // made every automatic compaction fall back to the truncated summary.
         let history = vec![user("u1", "question"), assistant("a1", "answer")];
-        let prepared = compaction_history(history, Some(200_000));
+        let prepared = compaction_history(history, Some(200_000), None);
         assert_eq!(prepared.last().unwrap().role, Role::User);
         assert_eq!(
             prepared.last().unwrap().message_id,
@@ -555,7 +595,7 @@ mod tests {
 
         // An already user-terminated history is left alone.
         let history = vec![assistant("a1", "answer"), user("u2", "next")];
-        let prepared = compaction_history(history.clone(), Some(200_000));
+        let prepared = compaction_history(history.clone(), Some(200_000), None);
         assert_eq!(prepared, history);
     }
 
@@ -571,7 +611,7 @@ mod tests {
             assistant("a2", "recent answer"),
         ];
         let window = 200_000;
-        let prepared = compaction_history(history, Some(window));
+        let prepared = compaction_history(history, Some(window), None);
 
         let budget = context_budget(window, None) - OUTPUT_TOKENS;
         assert!(estimate_projected_messages_tokens(&prepared) <= budget);
@@ -593,7 +633,7 @@ mod tests {
             user("u2", &"x".repeat(400_000)),
             assistant("a2", "answer"),
         ];
-        let prepared = compaction_history(history, Some(50_000));
+        let prepared = compaction_history(history, Some(50_000), None);
         assert_eq!(prepared[0].message_id, "u2");
         assert_eq!(prepared.last().unwrap().role, Role::User);
     }
@@ -601,7 +641,7 @@ mod tests {
     #[test]
     fn compaction_history_without_a_context_window_is_untouched_apart_from_termination() {
         let history = vec![user("u1", "question"), assistant("a1", "answer")];
-        let prepared = compaction_history(history.clone(), None);
+        let prepared = compaction_history(history.clone(), None, None);
         assert_eq!(prepared[..2], history[..]);
         assert_eq!(prepared.last().unwrap().role, Role::User);
     }

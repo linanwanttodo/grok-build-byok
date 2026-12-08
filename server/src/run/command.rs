@@ -28,10 +28,17 @@ impl MessageBatch {
     }
 }
 
+/// What the client answered for one hook request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HookResponse {
+    Stop { followup_message: Option<String> },
+    PreCompact { user_message: Option<String> },
+}
+
 #[derive(Debug)]
 pub struct HookResult {
     pub hook: HookId,
-    pub followup_message: Option<String>,
+    pub response: Option<HookResponse>,
 }
 
 #[derive(Debug)]

@@ -55,7 +55,7 @@ type HookWaiters = Arc<Mutex<HashMap<u32, tokio::sync::oneshot::Sender<HookOutco
 /// What the client answered for one hook.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HookOutcome {
-    pub followup_message: Option<String>,
+    pub response: Option<crate::run::HookResponse>,
 }
 
 impl TransportHandle {

@@ -6,8 +6,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     model::{
-        CanonicalMessage, MessageContent, Origin, PreparedRun, Role, RunAction, ToolRoundAssistant,
-        ToolRoundId, Usage,
+        CanonicalMessage, ContentPart, MessageContent, Origin, PreparedRun, Role, RunAction,
+        ToolRoundAssistant, ToolRoundId, Usage,
     },
     provider::Provider,
     store::{ContextUsageAnchor, RunStatus, Store},
@@ -211,10 +211,50 @@ impl RunEngine {
         };
         let mut stop_hook_loops = 0_u32;
         let mut next_hook_id = HOOK_ID_BASE;
-        let stop_hook_configured = prepared
-            .hooks
-            .iter()
-            .any(|hook| hook.eq_ignore_ascii_case("stop"));
+        let hook_configured = |step: &str| {
+            prepared
+                .hooks
+                .iter()
+                .any(|hook| hook.eq_ignore_ascii_case(step))
+        };
+        let stop_hook_configured = hook_configured("stop");
+        // A manual compaction run asks the PreCompact hook before it starts,
+        // so the client cannot change the summary mid-flight.
+        let mut precompact_extra: Option<String> = None;
+        let mut precompact_insertions: Vec<MessageBatch> = Vec::new();
+        if prepared.action == RunAction::Compact && hook_configured("precompact") {
+            let messages = match self.store.load_checkpoint_messages(checkpoint).await {
+                Ok(messages) => messages,
+                Err(error) => return (RunOutcome::Failed(error.into()), usage),
+            };
+            let history = match crate::model::project_messages(&messages) {
+                Ok(history) => history,
+                Err(error) => return (RunOutcome::Failed(error.into()), usage),
+            };
+            let query = precompact_query(
+                "manual",
+                &history,
+                messages.len(),
+                messages.len(),
+                contains_compaction_summary(&messages),
+                prepared.model.context_window_tokens,
+            );
+            match ask_hook(
+                client,
+                cancellation,
+                &mut next_hook_id,
+                super::HookRequest::PreCompact(query),
+                &mut precompact_insertions,
+            )
+            .await
+            {
+                Ok(Some(super::HookResponse::PreCompact { user_message })) => {
+                    precompact_extra = user_message;
+                }
+                Ok(_) => {}
+                Err(outcome) => return (outcome, usage),
+            }
+        }
         'model: loop {
             if cancellation.is_cancelled() {
                 return (RunOutcome::Cancelled, usage);
@@ -254,7 +294,14 @@ impl RunEngine {
                     return (client_failure(), usage);
                 }
                 match self
-                    .auto_compact(prepared, checkpoint, &messages, client, cancellation)
+                    .auto_compact(
+                        prepared,
+                        checkpoint,
+                        &messages,
+                        client,
+                        cancellation,
+                        &mut next_hook_id,
+                    )
                     .await
                 {
                     Ok((next_checkpoint, compaction_usage)) => {
@@ -286,11 +333,8 @@ impl RunEngine {
             // tail is provider-visible but never committed.
             let anchored_messages = history.len();
             let history = if prepared.action == RunAction::Compact {
-                super::history::user_terminated(
-                    history,
-                    "compaction:instruction",
-                    super::compaction::INSTRUCTIONS,
-                )
+                let instruction = super::compaction::instruction_text(precompact_extra.as_deref());
+                super::history::user_terminated(history, "compaction:instruction", &instruction)
             } else {
                 super::history::user_terminated(history, CONTINUE_MESSAGE_ID, CONTINUE_INSTRUCTION)
             };
@@ -300,7 +344,11 @@ impl RunEngine {
                 history,
             };
             let mut retries = 0_u32;
-            let mut pending_insertions = Vec::new();
+            let mut pending_insertions = if prepared.action == RunAction::Compact {
+                std::mem::take(&mut precompact_insertions)
+            } else {
+                Vec::new()
+            };
             let cycle = 'attempt: loop {
                 let call_id = if retries == 0 {
                     format!("{}:{provider_call_index}", prepared.run_id)
@@ -469,7 +517,14 @@ impl RunEngine {
                                     Err(error) => return (RunOutcome::Failed(error.into()), usage),
                                 };
                             match self
-                                .auto_compact(prepared, checkpoint, &messages, client, cancellation)
+                                .auto_compact(
+                                    prepared,
+                                    checkpoint,
+                                    &messages,
+                                    client,
+                                    cancellation,
+                                    &mut next_hook_id,
+                                )
                                 .await
                             {
                                 Ok((next_checkpoint, compaction_usage)) => {
@@ -744,16 +799,21 @@ impl RunEngine {
                     continue 'model;
                 }
                 if stop_hook_configured && stop_hook_loops < MAX_STOP_HOOK_LOOPS {
-                    let followup = match ask_stop_hook(
+                    let followup = match ask_hook(
                         client,
                         cancellation,
                         &mut next_hook_id,
-                        stop_hook_loops,
+                        super::HookRequest::Stop {
+                            loop_count: stop_hook_loops,
+                        },
                         &mut pending_insertions,
                     )
                     .await
                     {
-                        Ok(followup) => followup,
+                        Ok(Some(super::HookResponse::Stop { followup_message })) => {
+                            followup_message
+                        }
+                        Ok(_) => None,
                         Err(outcome) => return (outcome, usage),
                     };
                     if let Some(followup) = followup {
@@ -917,6 +977,7 @@ impl RunEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn auto_compact(
         &self,
         prepared: &PreparedRun,
@@ -924,6 +985,7 @@ impl RunEngine {
         messages: &[CanonicalMessage],
         client: &mut RunPort,
         cancellation: &CancellationToken,
+        next_hook_id: &mut u32,
     ) -> std::result::Result<(crate::model::CheckpointId, Option<Usage>), RunOutcome> {
         let current_ids = prepared
             .initial_messages
@@ -944,6 +1006,39 @@ impl RunEngine {
             return Err(RunOutcome::Failed(RunFailure::Protocol(message)));
         }
 
+        let mut pending_insertions = Vec::new();
+        let mut precompact_extra = None;
+        if prepared
+            .hooks
+            .iter()
+            .any(|hook| hook.eq_ignore_ascii_case("precompact"))
+        {
+            let projected = crate::model::project_messages(&compactable)
+                .map_err(|error| RunOutcome::Failed(error.into()))?;
+            let query = precompact_query(
+                "auto",
+                &projected,
+                messages.len(),
+                compactable.len(),
+                contains_compaction_summary(messages),
+                prepared.model.context_window_tokens,
+            );
+            match ask_hook(
+                client,
+                cancellation,
+                next_hook_id,
+                super::HookRequest::PreCompact(query),
+                &mut pending_insertions,
+            )
+            .await
+            {
+                Ok(Some(super::HookResponse::PreCompact { user_message })) => {
+                    precompact_extra = user_message;
+                }
+                Ok(_) => {}
+                Err(outcome) => return Err(outcome),
+            }
+        }
         emit(client, RunEvent::AutoCompactionStarted)
             .await
             .map_err(|_| client_failure())?;
@@ -954,7 +1049,11 @@ impl RunEngine {
             .map_err(|error| RunOutcome::Failed(error.into()))?;
         let history = crate::model::project_messages(&compactable)
             .map(|history| {
-                super::compaction::compaction_history(history, prepared.model.context_window_tokens)
+                super::compaction::compaction_history(
+                    history,
+                    prepared.model.context_window_tokens,
+                    precompact_extra.as_deref(),
+                )
             })
             .map_err(|error| RunOutcome::Failed(error.into()))?;
         let mut model = prepared.model.clone();
@@ -982,7 +1081,6 @@ impl RunEngine {
         let cycle_cancellation = cancellation.child_token();
         let (silent_events, mut discarded_events) = tokio::sync::mpsc::channel(256);
         let drain = tokio::spawn(async move { while discarded_events.recv().await.is_some() {} });
-        let mut pending_insertions = Vec::new();
         let mut break_messages = None;
         let cycle = {
             let cycle = consume_model_cycle(
@@ -1234,18 +1332,18 @@ fn failure_message(failure: &RunFailure) -> String {
     }
 }
 
-/// Asks the client to run its Stop hook and returns the follow-up message, if
-/// the user's hook asked for more work.
-async fn ask_stop_hook(
+/// Asks the client to run a hook and returns its answer. `Ok(None)` means the
+/// client did not answer, and the Run proceeds as if the hook said nothing.
+async fn ask_hook(
     client: &mut RunPort,
     cancellation: &CancellationToken,
     next_hook_id: &mut u32,
-    loop_count: u32,
+    request: super::HookRequest,
     pending_insertions: &mut Vec<MessageBatch>,
-) -> std::result::Result<Option<String>, RunOutcome> {
+) -> std::result::Result<Option<super::HookResponse>, RunOutcome> {
     let hook = super::HookId(*next_hook_id);
     *next_hook_id = next_hook_id.wrapping_add(1);
-    if emit(client, RunEvent::ExecuteHook { hook, loop_count })
+    if emit(client, RunEvent::ExecuteHook { hook, request })
         .await
         .is_err()
     {
@@ -1260,7 +1358,7 @@ async fn ask_stop_hook(
         match command {
             Some(RunCommand::HookResult(result)) => {
                 if result.hook == hook {
-                    return Ok(result.followup_message);
+                    return Ok(result.response);
                 }
             }
             // User messages arriving while the hook runs belong to the
@@ -1272,10 +1370,50 @@ async fn ask_stop_hook(
             Some(RunCommand::Cancel) => return Err(RunOutcome::Cancelled),
             Some(RunCommand::ToolResult(_)) => {
                 return Err(RunOutcome::Failed(RunFailure::Protocol(
-                    "received a tool result while waiting for the Stop hook".into(),
+                    "received a tool result while a hook was running".into(),
                 )))
             }
             None => return Err(client_failure()),
         }
     }
+}
+
+fn precompact_query(
+    trigger: &'static str,
+    history: &[crate::model::ProjectedMessage],
+    message_count: usize,
+    messages_to_compact: usize,
+    is_first_compaction: bool,
+    context_window_tokens: Option<u64>,
+) -> super::PreCompactQuery {
+    let context_tokens = crate::model::estimate_projected_messages_tokens(history);
+    let window = context_window_tokens.unwrap_or(0);
+    let percent = if window == 0 {
+        0
+    } else {
+        context_tokens
+            .saturating_mul(100)
+            .saturating_div(window)
+            .min(100) as u32
+    };
+    super::PreCompactQuery {
+        trigger,
+        context_usage_percent: percent,
+        context_tokens,
+        context_window_tokens: window,
+        message_count,
+        messages_to_compact,
+        is_first_compaction,
+    }
+}
+
+fn contains_compaction_summary(messages: &[CanonicalMessage]) -> bool {
+    messages.iter().any(|message| {
+        let MessageContent::Parts { parts } = &message.content else {
+            return false;
+        };
+        parts.iter().any(|part| {
+            matches!(part, ContentPart::Text { text } if text.contains("<conversation_summary>"))
+        })
+    })
 }

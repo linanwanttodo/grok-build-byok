@@ -266,12 +266,12 @@ impl ConversationRuntime {
                                             ),
                                         ) = &message.message
                                         {
-                                            let followup = hook_followup(result);
+                                            let response = hook_response(result);
                                             let delivered = handle
                                                 .complete_hook(
                                                     message.id,
                                                     crate::cursor::transport::HookOutcome {
-                                                        followup_message: followup,
+                                                        response,
                                                     },
                                                 )
                                                 .await;
@@ -1183,16 +1183,27 @@ fn runtime_action_name(action: &pb::conversation_action::Action) -> &'static str
     }
 }
 
-/// Reads the follow-up message out of a Stop hook result, if the client sent one.
-fn hook_followup(result: &pb::ExecuteHookResult) -> Option<String> {
+/// Maps a client hook result onto the response the Run understands.
+fn hook_response(result: &pb::ExecuteHookResult) -> Option<crate::run::HookResponse> {
     let response = result.response.as_ref()?;
-    let Some(pb::execute_hook_response::Response::Stop(stop)) = &response.response else {
-        return None;
-    };
-    stop.followup_message
-        .as_deref()
-        .map(str::trim)
-        .filter(|message| !message.is_empty())
+    match &response.response {
+        Some(pb::execute_hook_response::Response::Stop(stop)) => {
+            Some(crate::run::HookResponse::Stop {
+                followup_message: non_empty(stop.followup_message.as_deref()),
+            })
+        }
+        Some(pb::execute_hook_response::Response::PreCompact(pre_compact)) => {
+            Some(crate::run::HookResponse::PreCompact {
+                user_message: non_empty(pre_compact.user_message.as_deref()),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn non_empty(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|text| !text.is_empty())
         .map(str::to_string)
 }
 

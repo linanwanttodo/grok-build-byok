@@ -63,6 +63,25 @@ pub enum RunOutcome {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HookId(pub u32);
 
+/// A client hook the Run asks for before it may proceed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HookRequest {
+    Stop { loop_count: u32 },
+    PreCompact(PreCompactQuery),
+}
+
+/// Context passed to the client's PreCompact hook.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreCompactQuery {
+    pub trigger: &'static str,
+    pub context_usage_percent: u32,
+    pub context_tokens: u64,
+    pub context_window_tokens: u64,
+    pub message_count: usize,
+    pub messages_to_compact: usize,
+    pub is_first_compaction: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommitCause {
     InitialMessages,
@@ -141,11 +160,11 @@ pub enum RunEvent {
         calls: Vec<ToolCall>,
     },
     MessagesCommitted(MessagesCommitted),
-    /// Ask the client to run the Stop hook. The reply arrives as
+    /// Ask the client to run a hook. The reply arrives as
     /// `RunCommand::HookResult`.
     ExecuteHook {
         hook: HookId,
-        loop_count: u32,
+        request: HookRequest,
     },
     Ended(RunOutcome),
 }

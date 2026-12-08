@@ -138,15 +138,11 @@ impl RunHandle {
         })
     }
 
-    /// Delivers the client's answer to a hook request. A follow-up message
-    /// means the user asked for more work before the run may end.
-    pub async fn hook_result(&self, hook: super::HookId, followup_message: Option<String>) {
+    /// Delivers the client's answer to a hook request.
+    pub async fn hook_result(&self, hook: super::HookId, response: Option<super::HookResponse>) {
         let _ = self
             .commands
-            .send(RunCommand::HookResult(super::HookResult {
-                hook,
-                followup_message,
-            }));
+            .send(RunCommand::HookResult(super::HookResult { hook, response }));
     }
 
     pub async fn tool_result(&self, result: ToolResult) -> CommandResult {
