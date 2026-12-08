@@ -82,6 +82,50 @@ pub fn is_ignorable_renderer_error(message: &str) -> bool {
     message.to_ascii_lowercase().contains("resizeobserver loop")
 }
 
+/// Extracts `(provider_type, http_status)` from provider error messages emitted
+/// by `provider/attempt.rs` (for example `OpenAI Responses 403 Forbidden: ...`).
+pub fn parse_provider_error_details(message: &str) -> (Option<&'static str>, Option<u16>) {
+    let trimmed = message.trim();
+    let trimmed = trimmed
+        .strip_prefix("Agent run failed:")
+        .unwrap_or(trimmed)
+        .trim();
+    let trimmed = trimmed
+        .strip_prefix("provider error:")
+        .unwrap_or(trimmed)
+        .trim();
+    let (provider_type, rest) = if let Some(rest) = trimmed.strip_prefix("OpenAI Responses ") {
+        (Some("openai-responses"), rest)
+    } else if let Some(rest) = trimmed.strip_prefix("OpenAI Chat ") {
+        (Some("openai-chat"), rest)
+    } else if let Some(rest) = trimmed.strip_prefix("Anthropic ") {
+        (Some("anthropic"), rest)
+    } else {
+        return (None, None);
+    };
+    (provider_type, parse_leading_http_status(rest))
+}
+
+fn parse_leading_http_status(text: &str) -> Option<u16> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 3 || !bytes[..3].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    if bytes.len() > 3 && !matches!(bytes[3], b' ' | b':' | b'\t' | b'\r' | b'\n') {
+        return None;
+    }
+    let code = text[..3].parse::<u16>().ok()?;
+    (100..=599).contains(&code).then_some(code)
+}
+
+/// Upstream credential, billing, permission, and rate-limit rejections belong
+/// to the configured provider account/relay rather than this product. Keep 400
+/// (a possible request projection bug) and 5xx/transport failures.
+pub fn is_ignorable_provider_error(http_status: Option<u16>, message: &str) -> bool {
+    let status = http_status.or_else(|| parse_provider_error_details(message).1);
+    matches!(status, Some(401 | 402 | 403 | 429))
+}
+
 /// Severity assigned to a diagnostic event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -133,6 +177,25 @@ mod tests {
         assert!(is_ignorable_renderer_error(
             "[WebView2] ResizeObserver loop completed with undelivered notifications."
         ));
+        assert_eq!(
+            parse_provider_error_details("provider error: OpenAI Responses 403 Forbidden: denied"),
+            (Some("openai-responses"), Some(403))
+        );
+        assert_eq!(
+            parse_provider_error_details("Anthropic 429 Too Many Requests: slow down"),
+            (Some("anthropic"), Some(429))
+        );
+        assert_eq!(parse_provider_error_details("something else"), (None, None));
+        assert!(is_ignorable_provider_error(
+            None,
+            "OpenAI Chat 401 Unauthorized"
+        ));
+        assert!(!is_ignorable_provider_error(
+            None,
+            "OpenAI Chat 400 Bad Request"
+        ));
+        assert!(!is_ignorable_provider_error(Some(500), "any"));
+
         assert!(!is_ignorable_renderer_error(
             "Cannot read properties of undefined (reading 'x')"
         ));

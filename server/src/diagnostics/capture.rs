@@ -28,6 +28,12 @@ pub fn build_run_failure_event(
     context.run_id = Some(run_id.to_owned());
     context.conversation_id = Some(conversation_id.to_owned());
     context.request_id = request_id.map(str::to_owned);
+    if matches!(failure, RunFailure::Provider(_)) {
+        let (provider_type, http_status) =
+            crate::diagnostics::parse_provider_error_details(&message);
+        context.provider_type = provider_type.map(str::to_owned);
+        context.http_status = http_status;
+    }
     DiagnosticEvent::new(code, summary("Agent run failed", &message))
         .with_error(failure.category(), message)
         .with_context(context)

@@ -20,7 +20,9 @@ use tokio::sync::oneshot;
 
 use crate::{
     diagnostics::{
-        code::{is_ignorable_renderer_error, Severity},
+        code::{
+            is_ignorable_provider_error, is_ignorable_renderer_error, DiagnosticCode, Severity,
+        },
         event::{DiagnosticContext, DiagnosticEvent},
         redact::Redactor,
     },
@@ -254,7 +256,7 @@ impl DiagnosticsHub {
     fn record_at(&self, mut event: DiagnosticEvent, now: DateTime<Utc>) {
         event.captured_at = now;
         let event = redact_event(&Redactor::new(), event);
-        if event.code.is_ui() && is_ignorable_renderer_error(&event.summary) {
+        if is_ignorable_event(&event) {
             return;
         }
         // Enqueue while the state lock is still held. The writer never takes
@@ -279,7 +281,7 @@ impl DiagnosticsHub {
         for report in state.reports.values() {
             // Reports persisted before the renderer filter shipped must not
             // resurface in the UI after an upgrade.
-            if report.event.code.is_ui() && is_ignorable_renderer_error(&report.event.summary) {
+            if is_ignorable_event(&report.event) {
                 continue;
             }
             let hidden = state
@@ -558,6 +560,17 @@ fn later(left: DateTime<Utc>, right: DateTime<Utc>) -> DateTime<Utc> {
     } else {
         right
     }
+}
+
+fn is_ignorable_event(event: &DiagnosticEvent) -> bool {
+    if event.code.is_ui() && is_ignorable_renderer_error(&event.summary) {
+        return true;
+    }
+    if event.code == DiagnosticCode::ProviderRetry {
+        let detail = event.error_message.as_deref().unwrap_or(&event.summary);
+        return is_ignorable_provider_error(event.context.http_status, detail);
+    }
+    false
 }
 
 fn severity_rank(severity: Severity) -> u8 {
@@ -1146,5 +1159,40 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600, "unexpected mode for {file}");
         }
+    }
+}
+
+#[cfg(test)]
+mod ignorable_provider_tests {
+    use super::*;
+
+    fn event(message: &str, http_status: Option<u16>) -> DiagnosticEvent {
+        let mut context = DiagnosticContext::new("cursor", "run");
+        context.http_status = http_status;
+        DiagnosticEvent::new(DiagnosticCode::ProviderRetry, message.to_string())
+            .with_error("provider", message.to_string())
+            .with_context(context)
+    }
+
+    #[test]
+    fn credential_and_rate_limit_rejections_are_ignorable() {
+        for message in [
+            "OpenAI Responses 401 Unauthorized: invalid api key",
+            "OpenAI Responses 402 Payment Required: insufficient balance",
+            "OpenAI Responses 403 Forbidden: denied",
+            "Anthropic 429 Too Many Requests: rate limit",
+        ] {
+            assert!(is_ignorable_event(&event(message, None)), "{message}");
+        }
+    }
+
+    #[test]
+    fn request_and_server_failures_remain_actionable() {
+        assert!(!is_ignorable_event(&event(
+            "OpenAI Chat 400 Bad Request",
+            None
+        )));
+        assert!(!is_ignorable_event(&event("upstream timeout", Some(500))));
+        assert!(!is_ignorable_event(&event("anything", None)));
     }
 }
