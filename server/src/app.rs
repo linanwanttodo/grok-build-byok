@@ -13,7 +13,7 @@ use crate::{
         prompting::{PromptAssets, PromptCompiler},
         transport::TransportRegistry,
     },
-    diagnostics::{self, DiagnosticsConfig, DiagnosticsHub},
+    diagnostics::{DiagnosticsConfig, DiagnosticsHub},
     local_app::CursorHarness,
     plugin::{PluginRegistry, PluginRuntime},
     provider::ProviderRouter,
@@ -47,16 +47,17 @@ impl App {
             data_dir: crate::config::managed_data_dir()?.join("diagnostics"),
             app_version: config.app_version.clone(),
         };
-        let diagnostics_data_dir = diagnostics_config.data_dir.clone();
-        let diagnostics = init_diagnostics(store.clone(), diagnostics_config).await;
         // The unit-test binary calls `App::new` with the real data directory;
         // installing the global hook there would record unrelated test panics
         // as fatal app crashes in the user's diagnostics store.
         #[cfg(not(test))]
-        diagnostics::install_panic_hook(diagnostics_data_dir.clone());
+        let diagnostics_data_dir = diagnostics_config.data_dir.clone();
+        let diagnostics = init_diagnostics(store.clone(), diagnostics_config).await;
+        #[cfg(not(test))]
+        crate::diagnostics::install_panic_hook(diagnostics_data_dir.clone());
         #[cfg(not(test))]
         if let Some(hub) = &diagnostics {
-            if let Err(error) = diagnostics::recover_crash_files(hub, &diagnostics_data_dir) {
+            if let Err(error) = crate::diagnostics::recover_crash_files(hub, &diagnostics_data_dir) {
                 tracing::warn!(%error, "failed to recover diagnostic crash files");
             }
         }
