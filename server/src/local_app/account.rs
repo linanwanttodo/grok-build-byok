@@ -355,6 +355,9 @@ mod tests {
 
     #[tokio::test]
     async fn injection_writes_the_editable_profile() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         inject_if_missing(&path, &profile()).await.unwrap();
@@ -378,6 +381,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_official_token_is_never_overwritten_by_injection() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         activate_official(&path, &saved_account()).await.unwrap();
@@ -395,6 +401,9 @@ mod tests {
 
     #[tokio::test]
     async fn signing_out_is_repaired_by_reinjection() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         inject_if_missing(&path, &profile()).await.unwrap();
@@ -427,6 +436,9 @@ mod tests {
 
     #[tokio::test]
     async fn reinjection_repairs_local_membership_cache() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         inject_if_missing(&path, &profile()).await.unwrap();
@@ -461,6 +473,9 @@ mod tests {
 
     #[tokio::test]
     async fn official_state_is_readable_for_capture() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         activate_official(&path, &saved_account()).await.unwrap();
@@ -481,6 +496,9 @@ mod tests {
 
     #[tokio::test]
     async fn activating_local_replaces_an_official_session() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
         activate_official(&path, &saved_account()).await.unwrap();
@@ -495,6 +513,8 @@ mod tests {
 
     #[tokio::test]
     async fn injection_pins_the_signed_in_identity_for_the_glass_window() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
         let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("state.vscdb");
@@ -542,6 +562,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_state_database_reads_as_signed_out() {
+        // The session flag is process-global; serialize every test that
+        // mutates it through the shared lock.
+        let _guard = SESSION_FLAG_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("empty.vscdb");
         assert_eq!(read_sign_in(&path).await.unwrap(), SignIn::SignedOut);
