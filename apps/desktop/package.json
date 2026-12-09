@@ -1,6 +1,6 @@
 {
   "name": "agent-control",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "agent-control desktop management application",
   "type": "module",
   "scripts": {
