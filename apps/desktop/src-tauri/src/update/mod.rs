@@ -75,6 +75,7 @@ fn emit_progress(app: &AppHandle, downloaded: u64, total: Option<u64>) {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn emit_install_phase(app: &AppHandle) {
     let _ = app.emit(
         "update-progress",
