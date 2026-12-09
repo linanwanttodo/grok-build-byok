@@ -117,10 +117,15 @@ pub fn resolve(
     model_for_tier(candidates, &settings.model_tiers, tier, fallback)
 }
 
+/// The explicitly configured default model, or the first configured model
+/// when none was stored: Auto must always resolve while models exist.
 fn default_candidate(candidates: &[String], fallback: Option<&str>) -> Option<String> {
-    fallback
-        .filter(|hash| candidates.iter().any(|candidate| candidate == *hash))
-        .map(str::to_owned)
+    if let Some(fallback) =
+        fallback.filter(|hash| candidates.iter().any(|candidate| candidate == *hash))
+    {
+        return Some(fallback.to_owned());
+    }
+    candidates.first().cloned()
 }
 
 /// Returns every model that Cursor can select through this BYOK backend:
@@ -410,6 +415,38 @@ mod tests {
             )
             .as_deref(),
             Some("plugin-hash")
+        );
+    }
+
+    #[test]
+    fn an_unset_default_model_falls_back_to_the_first_candidate() {
+        let candidates = vec!["first-hash".into(), "second-hash".into()];
+        let settings = AutoRoutingSettings {
+            auto_uses_custom: true,
+            mode: crate::store::AutoRoutingMode::Default,
+            model_tiers: vec![],
+        };
+        assert_eq!(
+            resolve(
+                "default",
+                &settings,
+                &candidates,
+                RoutingSignals::default(),
+                None
+            )
+            .as_deref(),
+            Some("first-hash")
+        );
+        assert_eq!(
+            resolve(
+                "auto",
+                &settings,
+                &candidates,
+                RoutingSignals::default(),
+                None
+            )
+            .as_deref(),
+            Some("first-hash")
         );
     }
 
