@@ -68,10 +68,9 @@ pub(crate) fn project(
                 .unwrap_or_else(|| serde_json::json!({}));
             ToolDefinition {
                 name: tool.name.clone(),
-                description: subagent_models_task_description(
+                description: ask_question_tool_description(
                     &tool.name,
-                    &tool.description,
-                    models,
+                    &subagent_models_task_description(&tool.name, &tool.description, models),
                 ),
                 parameters: parameters.get("jsonSchema").cloned().unwrap_or(parameters),
             }
@@ -203,6 +202,23 @@ pub(crate) fn project(
 /// compiling a Run. Only opaque hashes reach the model, which makes a display
 /// name unusable as a `model` argument. Appending the mapping keeps display
 /// names workable for Task calls.
+/// The engine silently rejects placeholder-shaped AskQuestion calls without
+/// showing them to the user, and its length heuristic misfires on short CJK
+/// prompts. The constraint ships inside the tool description so every agent
+/// sees it before the first call.
+const ASK_QUESTION_ARGUMENT_REQUIREMENTS: &str = "
+
+Argument quality requirements (BYOK)
+
+The engine silently rejects placeholder-shaped questions without showing them to the user: each question's prompt must be longer than 5 characters (CJK characters count individually), the title must be empty or longer than 5 characters, and option labels must not all be single characters. Write a specific, self-explanatory prompt, title, and option labels on the first attempt.";
+
+fn ask_question_tool_description(name: &str, description: &str) -> String {
+    if !name.eq_ignore_ascii_case("AskQuestion") {
+        return description.to_owned();
+    }
+    format!("{description}{ASK_QUESTION_ARGUMENT_REQUIREMENTS}")
+}
+
 fn subagent_models_task_description(
     name: &str,
     description: &str,
@@ -560,6 +576,33 @@ mod tests {
         };
         let request = project(&input, "test-model", None, &models).unwrap();
         assert_eq!(request.prompt.tools[0].description, "Run a command.");
+    }
+
+    #[test]
+    fn ask_question_description_carries_the_argument_requirements() {
+        let input = pb::InferenceStreamRequest {
+            tools: vec![
+                pb::InferenceAgentTool {
+                    name: "AskQuestion".into(),
+                    description: "Ask the user a question.".into(),
+                    ..Default::default()
+                },
+                pb::InferenceAgentTool {
+                    name: "Shell".into(),
+                    description: "Run a command.".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let request = project(&input, "test-model", None, &[]).unwrap();
+        assert!(request.prompt.tools[0]
+            .description
+            .contains("Argument quality requirements (BYOK)"));
+        assert!(request.prompt.tools[0]
+            .description
+            .contains("longer than 5 characters"));
+        assert_eq!(request.prompt.tools[1].description, "Run a command.");
     }
 
     #[test]
