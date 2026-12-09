@@ -10,8 +10,43 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     padding: 0 10px;
     border-bottom: 1px solid var(--vscode-sideBar-border);
+  }
+
+  &[data-collapsed] .header {
+    border-bottom-color: transparent;
+  }
+
+  .toggle {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: -4px;
+    padding: 4px;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--vscode-list-hoverBackground);
+    }
+    &:focus-visible {
+      outline: 1px solid var(--vscode-focusBorder);
+      outline-offset: 1px;
+    }
+  }
+
+  .chevron {
+    transition: transform 160ms ease;
+  }
+
+  .chevronCollapsed {
+    transform: rotate(-90deg);
   }
 
   .title {

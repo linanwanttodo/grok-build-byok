@@ -11,6 +11,7 @@ import { CallsPage } from "./features/calls/CallsPage";
 import { CallDetailsPage } from "./features/calls/CallDetailsPage";
 import { DiagnosticsPage } from "./features/diagnostics/DiagnosticsPage";
 import { CursorSettingsPage } from "./features/models/CursorSettingsPage";
+import { RemoteSshPage } from "./features/settings/RemoteSshPage";
 import { HomePage } from "./features/home/HomePage";
 import { PluginManagementPage } from "./features/plugins/PluginManagementPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -33,6 +34,7 @@ export function App() {
               <Route path="aliases" element={<AliasesPage />} />
               <Route path="harness/cursor" element={<CursorSettingsPage />} />
               <Route path="accounts" element={<AccountsPage />} />
+              <Route path="remote-ssh" element={<RemoteSshPage />} />
               <Route path="plugins" element={<PluginManagementPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="diagnostics" element={<DiagnosticsPage />} />

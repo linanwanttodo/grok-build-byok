@@ -201,6 +201,7 @@ export interface DesktopSettings {
   show_dock_icon: boolean;
   update_mirror: UpdateMirror;
   updates_paused: boolean;
+  glass_language: string;
 }
 
 export interface CommitSettings {

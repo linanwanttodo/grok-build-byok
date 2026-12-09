@@ -7,7 +7,6 @@ import { CursorModelEditor, emptyCursorModelDraft, type CursorModelDraft } from 
 import { CursorModelTestResult, type CursorModelTestState } from "./CursorModelTestResult";
 import styles from "./CursorSettings.module.scss";
 import { PageContent } from "../../shell/layout/PageContent";
-import { RemoteSshHelp } from "./RemoteSshHelp";
 import { ConfirmDialog } from "../../shared/ui/ConfirmDialog";
 import { FormField, SecretTextInput, TextInput } from "../../shared/ui/FormControls";
 import controls from "../../shared/ui/Controls.module.scss";
@@ -34,7 +33,6 @@ export function CursorSettingsPage() {
   const [waitingForCaRefresh, setWaitingForCaRefresh] = useState(false);
   const [deleting, setDeleting] = useState<Model | null>(null);
   const [confirmDisableTakeover, setConfirmDisableTakeover] = useState(false);
-  const [remoteSshHelpOpen, setRemoteSshHelpOpen] = useState(false);
   const [testingModelHashes, setTestingModelHashes] = useState<Set<string>>(() => new Set());
   const [modelTestResults, setModelTestResults] = useState<Map<string, CursorModelTestState>>(() => new Map());
   const [savingAndTesting, setSavingAndTesting] = useState(false);
@@ -49,7 +47,8 @@ export function CursorSettingsPage() {
   const [routingGroups, setRoutingGroups] = useState<string[]>([]);
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [autoSaving, setAutoSaving] = useState(false);
-  const [autoExpanded, setAutoExpanded] = useState(false);
+  const [autoCollapsed, setAutoCollapsed] = useState(true);
+  const [patchCollapsed, setPatchCollapsed] = useState(true);
   const [patchStatus, setPatchStatus] = useState<CursorPatchStatus | null>(null);
   const [patching, setPatching] = useState(false);
   // A Cursor update replaces main.js and silently drops the patch; the Agent
@@ -378,10 +377,15 @@ export function CursorSettingsPage() {
   const content = <CursorCaProvider><CursorCaGate busy={cursorBusy} waitingForRefresh={waitingForCaRefresh} onInitialize={() => void initializeCa()} onRefresh={() => void refreshCa()}>
     <div className={styles.page}>
       <TitledCard
-        title={t("Agent 本地路由")}
-        action={patchStatus?.applied ? <button type="button" className={controls.secondary} disabled={patching} onClick={() => void removeCursorPatch()}>
-          {t("撤销修复")}
-        </button> : undefined}
+        title={t("本地路由修复")}
+        collapsed={patchCollapsed}
+        onToggle={() => setPatchCollapsed((collapsed) => !collapsed)}
+        action={<Switch
+          checked={patchStatus?.applied ?? false}
+          disabled={patching || !patchStatus?.supported}
+          label={patchStatus?.applied ? t("已修复") : t("未修复")}
+          onChange={(enabled) => void (enabled ? applyCursorPatch() : removeCursorPatch())}
+        />}
       >
         <div className={styles.autoRow}>
           <div>
@@ -400,38 +404,22 @@ export function CursorSettingsPage() {
                   ? t("当前 Cursor 版本无需修复。")
                   : t("未找到 Cursor 安装。")}</small>
             {patchStatus?.error && <small>{patchStatus.error}</small>}
+            {patching && <small>{t("处理中…")}</small>}
           </div>
-          {patchStatus?.supported && !patchStatus?.applied && <button type="button" className={controls.primary} disabled={patching} onClick={() => void applyCursorPatch()}>
-            {patching ? t("应用中…") : t("应用修复")}
-          </button>}
         </div>
       </TitledCard>
       <TitledCard
         title={t("Auto 路由")}
-        action={
-          <button
-            type="button"
-            className={controls.secondary}
-            aria-expanded={autoExpanded}
-            onClick={() => setAutoExpanded((expanded) => !expanded)}
-          >
-            {autoExpanded ? t("收起") : t("展开")}
-          </button>
-        }
+        collapsed={autoCollapsed}
+        onToggle={() => setAutoCollapsed((collapsed) => !collapsed)}
+        action={<Switch
+          checked={autoRouting?.auto_uses_custom ?? false}
+          disabled={autoSaving || autoRouting === null}
+          label={t("Auto 使用自定义模型")}
+          onChange={(enabled) => updateAutoRouting({ auto_uses_custom: enabled })}
+        />}
       >
-        <div className={styles.autoRow}>
-          <div>
-            <strong>{t("Auto 使用自定义模型")}</strong>
-            <small>{t("开启后 Cursor 的 Auto 入口按所选路由方式使用你的 BYOK 模型；关闭则保持服务器默认行为。")}</small>
-          </div>
-          <Switch
-            checked={autoRouting?.auto_uses_custom ?? false}
-            disabled={autoSaving || autoRouting === null}
-            label={t("Auto 使用自定义模型")}
-            onChange={(enabled) => updateAutoRouting({ auto_uses_custom: enabled })}
-          />
-        </div>
-        {autoExpanded && <>
+        <>
           <div className={styles.autoRow}>
             <div>
               <strong>{t("默认模型")}</strong>
@@ -496,7 +484,7 @@ export function CursorSettingsPage() {
               </div>
             ))}
           </div>}
-        </>}
+        </>
       </TitledCard>
       <CursorModelProvider><CursorModelGate busy={cursorBusy} onAdd={openNew}>{list}</CursorModelGate></CursorModelProvider>
     </div>
@@ -536,10 +524,8 @@ export function CursorSettingsPage() {
       </div>
     </PageActions>
     <PageActions>
-      <button type="button" className={controls.secondary} aria-haspopup="dialog" onClick={() => setRemoteSshHelpOpen(true)}>{t("Remote SSH 指南")}</button>
       <TooltipTrigger label={caReady ? t("添加模型") : t("请先初始化 CA")}><button className={controls.iconButton} aria-label={t("添加模型")} disabled={!caReady || cursorBusy} onClick={openNew}><Icon icon={addIcon} size="1.1em" /></button></TooltipTrigger>
     </PageActions>
-    {remoteSshHelpOpen && <RemoteSshHelp onClose={() => setRemoteSshHelpOpen(false)} />}
     <PageContent title="Agent" sections={[{ key: "cursor-settings", estimatedHeight: estimatedModelHeight, content }]} />
     <ConfirmDialog
       open={confirmDisableTakeover}

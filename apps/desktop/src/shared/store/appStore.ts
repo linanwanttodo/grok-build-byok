@@ -98,6 +98,13 @@ export const appStore = {
   },
   getSnapshot: () => snapshot,
 
+  async refreshCursorHarness() {
+    try {
+      update({ cursorHarness: await api.cursorHarness() });
+    } catch {
+      // Transient: the next poll retries and keeps the last good status.
+    }
+  },
   async refresh() {
     update({ busy: true, error: null });
     try {

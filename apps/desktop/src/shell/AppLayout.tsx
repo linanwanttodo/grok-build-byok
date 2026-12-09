@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { IconifyIcon } from "@iconify/react/offline";
 import KeepAliveRouteOutlet from "keepalive-for-react-router";
 import { NavLink, useLocation } from "react-router-dom";
@@ -20,7 +20,7 @@ type MenuItem =
   | { kind: "page"; path: string; label: string; icon: IconifyIcon | string }
   | { kind: "group"; label: string };
 
-const keptAlivePages = ["/", "/calls", "/settings", "/aliases", "/harness/cursor", "/accounts", "/plugins", "/tutorial", "/diagnostics"];
+const keptAlivePages = ["/", "/calls", "/settings", "/aliases", "/harness/cursor", "/accounts", "/remote-ssh", "/plugins", "/tutorial", "/diagnostics"];
 
 export function AppLayout() {
   const { busy, cursorBusy, cursorHarness } = useAppStore();
@@ -28,6 +28,22 @@ export function AppLayout() {
   const location = useLocation();
   const [leftActionTarget, setLeftActionTarget] = useState<HTMLDivElement | null>(null);
   const [rightActionTarget, setRightActionTarget] = useState<HTMLDivElement | null>(null);
+  // The tray toggle and external launches change Cursor's state without going
+  // through this window; poll so the sidebar switch shows the live state.
+  useEffect(() => {
+    const sync = () => {
+      if (document.visibilityState === "visible") void appStore.refreshCursorHarness();
+    };
+    sync();
+    const timer = window.setInterval(sync, 5000);
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+    };
+  }, []);
   // The takeover is on, but Cursor is not patched: every Agent run bypasses
   // the local service. A Cursor update replaces main.js and drops the patch.
   const routingBroken = Boolean(cursorHarness?.settings_applied && cursorHarness.patch && !cursorHarness.patch.applied);
@@ -37,8 +53,9 @@ export function AppLayout() {
     { kind: "group", label: t("模型配置") },
     { kind: "page", path: "/aliases", label: t("路由组"), icon: flatColorOrganizationIcon },
     { kind: "page", path: "/harness/cursor", label: "Agent", icon: cursorIconUrl },
-    { kind: "page", path: "/accounts", label: t("账号"), icon: userIcon },
     { kind: "group", label: t("设置") },
+    { kind: "page", path: "/accounts", label: t("账号"), icon: userIcon },
+    { kind: "page", path: "/remote-ssh", label: "Remote SSH", icon: flatColorOrganizationIcon },
     { kind: "page", path: "/tutorial", label: t("使用教程"), icon: flatColorAboutIcon },
     { kind: "page", path: "/plugins", label: t("插件配置"), icon: providerIcon },
     { kind: "page", path: "/diagnostics", label: t("诊断报告"), icon: flatColorBarChartIcon },

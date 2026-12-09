@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, type CursorAccountsView, type LocalCursorAccountInput, type SavedCursorAccount } from "../../shared/api";
-import { PageContent } from "../../shell/layout/PageContent";
 import { Button } from "../../shared/ui/Button";
 import { TextInput } from "../../shared/ui/FormControls";
 import { Icon } from "../../shared/ui/Icon";
 import { TitledCard } from "../../shared/ui/TitledCard";
 import { userIcon, trashIcon } from "../../shared/ui/icons";
 import { useMessage } from "../../shared/ui/message";
+import { PageContent } from "../../shell/layout/PageContent";
 import { appStore, useAppStore } from "../../shared/store/appStore";
 import styles from "./AccountsPage.module.scss";
 
