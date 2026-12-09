@@ -49,7 +49,6 @@ export function CursorSettingsPage() {
   const [autoSaving, setAutoSaving] = useState(false);
   const [autoCollapsed, setAutoCollapsed] = useState(true);
   const [patchCollapsed, setPatchCollapsed] = useState(true);
-  const [glassLanguage, setGlassLanguage] = useState("system");
   const [patchStatus, setPatchStatus] = useState<CursorPatchStatus | null>(null);
   const [patching, setPatching] = useState(false);
   // A Cursor update replaces main.js and silently drops the patch; the Agent
@@ -78,22 +77,6 @@ export function CursorSettingsPage() {
   useEffect(() => {
     if (caCommand) void api.copyCursorText(caCommand);
   }, [caCommand]);
-
-  useEffect(() => {
-    const report = (cause: unknown) => message(cause instanceof Error ? cause.message : String(cause));
-    void api.desktopSettings().then((next) => setGlassLanguage(next.glass_language)).catch(report);
-  }, [message]);
-
-  const changeGlassLanguage = async (value: string) => {
-    try {
-      const settings = await api.desktopSettings();
-      const saved = await api.setDesktopSettings({ ...settings, glass_language: value });
-      setGlassLanguage(saved.glass_language);
-      message(t("Grok Build 界面语言已保存，重启 Grok Build 后生效"));
-    } catch (cause) {
-      message(errorText(cause));
-    }
-  };
 
   useEffect(() => {
     const report = (cause: unknown) => message(cause instanceof Error ? cause.message : String(cause));
@@ -424,18 +407,6 @@ export function CursorSettingsPage() {
             {patching && <small>{t("处理中…")}</small>}
           </div>
         </div>
-        <div className={styles.autoRow}>
-          <div>
-            <strong>{t("Grok Build 界面语言")}</strong>
-            <small>{t("写入 Grok Build 玻璃界面的语言偏好，重启 Grok Build 后生效。")}</small>
-          </div>
-          <Select
-            value={glassLanguage}
-            ariaLabel={t("Grok Build 界面语言")}
-            options={GLASS_LANGUAGE_OPTIONS}
-            onChange={(value) => void changeGlassLanguage(value)}
-          />
-        </div>
       </TitledCard>
       <TitledCard
         title={t("Auto 路由")}
@@ -593,20 +564,6 @@ export function CursorSettingsPage() {
     <ConfirmDialog open={deleting !== null} title={t("删除模型")} cancelLabel={t("取消")} confirmLabel={t("删除")} onCancel={() => setDeleting(null)} onConfirm={() => { if (deleting) void appStore.deleteModel(deleting.model_hash); setDeleting(null); }}><p>{t("确定删除这个模型吗？")}</p></ConfirmDialog>
   </>;
 }
-
-const GLASS_LANGUAGE_OPTIONS = [
-  { value: "system", label: t("系统默认") },
-  { value: "pt", label: "Português (Brasil)" },
-  { value: "de", label: "Deutsch" },
-  { value: "fr", label: "Français" },
-  { value: "ko", label: "한국어" },
-  { value: "zh-CN", label: "简体中文" },
-  { value: "pt-PT", label: "Português (Portugal)" },
-  { value: "ja", label: "日本語" },
-  { value: "sv", label: "Svenska" },
-  { value: "es", label: "Español" },
-  { value: "en", label: "English" },
-];
 
 function modelInput(model: Model): ModelInput {
   const { model_hash: _hash, created_at_ms: _created, updated_at_ms: _updated, ...input } = model;

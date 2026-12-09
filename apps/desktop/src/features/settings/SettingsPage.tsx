@@ -21,6 +21,20 @@ import { appStore, useAppStore } from "../../shared/store/appStore";
 import { themeOptions } from "../../shared/theme/theme";
 import styles from "./SettingsPage.module.scss";
 
+const GLASS_LANGUAGE_OPTIONS = [
+  { value: "system", label: t("系统默认") },
+  { value: "pt", label: "Português (Brasil)" },
+  { value: "de", label: "Deutsch" },
+  { value: "fr", label: "Français" },
+  { value: "ko", label: "한국어" },
+  { value: "zh-CN", label: "简体中文" },
+  { value: "pt-PT", label: "Português (Portugal)" },
+  { value: "ja", label: "日本語" },
+  { value: "sv", label: "Svenska" },
+  { value: "es", label: "Español" },
+  { value: "en", label: "English" },
+];
+
 export function SettingsPage() {
   const { detailed, ports, theme } = useAppStore();
   const { preference, locale } = useI18n();
@@ -41,6 +55,7 @@ export function SettingsPage() {
   const [compactionPercentDraft, setCompactionPercentDraft] = useState("90");
   const [editingCompaction, setEditingCompaction] = useState(false);
   const [savingCompaction, setSavingCompaction] = useState(false);
+  const [glassLanguage, setGlassLanguage] = useState("system");
   useEffect(() => {
     const report = (cause: unknown) => message(cause instanceof Error ? cause.message : String(cause));
     void api.statisticsStorage().then(setStorage).catch(report);
@@ -52,6 +67,7 @@ export function SettingsPage() {
       setCompactionSettings(next);
       setCompactionPercentDraft(String(next.compact_at_percent));
     }).catch(report);
+    void api.desktopSettings().then((next) => setGlassLanguage(next.glass_language)).catch(report);
   }, [message]);
   useEffect(() => {
     setProxyPort(String(ports.proxy_port));
@@ -144,6 +160,16 @@ export function SettingsPage() {
       setCompactionPercentDraft(String(compactionSettings.compact_at_percent));
     }
     setEditingCompaction(false);
+  };
+  const changeGlassLanguage = async (value: string) => {
+    try {
+      const settings = await api.desktopSettings();
+      const saved = await api.setDesktopSettings({ ...settings, glass_language: value });
+      setGlassLanguage(saved.glass_language);
+      message(t("Grok Build 界面语言已保存，重启 Grok Build 后生效"));
+    } catch (cause) {
+      message(cause instanceof Error ? cause.message : String(cause));
+    }
   };
   const saveCompaction = async () => {
     try {
@@ -287,6 +313,20 @@ export function SettingsPage() {
                 { value: "ru-RU", label: "Русский" },
               ]}
               onChange={(value) => setLocalePreference(value as LocalePreference)}
+            />
+          </div>
+        </div>
+        <div className={styles.settingRow}>
+          <div>
+            <strong>{t("Grok Build 界面语言")}</strong>
+            <small>{t("写入 Grok Build 玻璃界面的语言偏好，重启 Grok Build 后生效。")}</small>
+          </div>
+          <div className={styles.languageControl}>
+            <Select
+              value={glassLanguage}
+              ariaLabel={t("Grok Build 界面语言")}
+              options={GLASS_LANGUAGE_OPTIONS}
+              onChange={(value) => void changeGlassLanguage(value)}
             />
           </div>
         </div>
