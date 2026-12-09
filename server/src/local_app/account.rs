@@ -52,8 +52,16 @@ pub(crate) struct OfficialSignIn {
     pub scoped_profile: Option<String>,
 }
 
+/// Storage key where Cursor 3.33.38+ permanently remembers refresh tokens the
+/// backend once rejected. A stale entry keeps the client from ever sending the
+/// local session's refresh again, which pins the login wall.
+const ENDED_LEGACY_SESSIONS_KEY: &str = "cursorAuth/endedLegacySessions";
+
 /// Injects the local account when the client is signed out of an official
-/// account; an official token in place is left untouched.
+/// account; an official token in place is left untouched. Every write also
+/// clears Cursor's ended-legacy-session blacklist: 3.33.38 remembers refresh
+/// tokens the backend once rejected and never retries them, which would pin
+/// the login wall even after the local account is restored.
 pub(crate) async fn inject_if_missing(path: &Path, profile: &LocalCursorAccount) -> Result<()> {
     let mut connection = connect(path).await?;
     if let Some(token) = stored_value(&mut connection, "cursorAuth/accessToken").await? {
@@ -299,6 +307,10 @@ async fn write_local_rows(
             .execute(&mut *transaction)
             .await?;
     }
+    sqlx::query("DELETE FROM ItemTable WHERE key = ?")
+        .bind(ENDED_LEGACY_SESSIONS_KEY)
+        .execute(&mut *transaction)
+        .await?;
     transaction.commit().await?;
     set_local_session_active(true);
     Ok(())
@@ -558,6 +570,30 @@ mod tests {
             SignIn::Official(_)
         ));
         assert!(!local_session_active());
+    }
+
+    #[tokio::test]
+    async fn injection_clears_the_ended_legacy_session_blacklist() {
+        let _guard = SESSION_FLAG_LOCK.lock().await;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.vscdb");
+        inject_if_missing(&path, &profile()).await.unwrap();
+        {
+            let mut connection = connect(&path).await.unwrap();
+            sqlx::query("INSERT OR REPLACE INTO ItemTable(key, value) VALUES(?, ?)")
+                .bind(ENDED_LEGACY_SESSIONS_KEY)
+                .bind(r#"[{"source":"stale-hash"}]"#)
+                .execute(&mut connection)
+                .await
+                .unwrap();
+        }
+        // The token is already local, so only the stale blacklist triggers a
+        // rewrite; it must be gone afterwards.
+        inject_if_missing(&path, &profile()).await.unwrap();
+        assert_eq!(
+            value(&path, ENDED_LEGACY_SESSIONS_KEY).await.as_deref(),
+            None
+        );
     }
 
     #[tokio::test]

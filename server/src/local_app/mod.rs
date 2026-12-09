@@ -304,11 +304,14 @@ impl CursorHarness {
         // before it starts with a login wall. Only a missing session is
         // repaired here; an intact local session needs no rewrite every tick.
         if !process::cursor_running().await.unwrap_or(true) {
-            let signed_out = matches!(
+            // Anything but an official session gets the repair pass: it also
+            // clears Cursor's ended-legacy-session blacklist, which 3.33.38
+            // consults before sending any refresh.
+            let needs_repair = !matches!(
                 account::read_sign_in(&self.inner.state_db_path).await,
-                Ok(account::SignIn::SignedOut)
+                Ok(account::SignIn::Official(_))
             );
-            if signed_out {
+            if needs_repair {
                 if let Ok(profile) = self.inner.store.local_cursor_account().await {
                     if let Err(error) =
                         account::inject_if_missing(&self.inner.state_db_path, &profile).await
