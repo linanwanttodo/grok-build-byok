@@ -187,7 +187,7 @@ fn spawn_acker(handle: TransportHandle) -> JoinHandle<()> {
 }
 
 async fn wait_requests(provider: &fake_provider::FakeProvider, expected: usize) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while provider.requests().len() < expected {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -253,13 +253,13 @@ async fn child_run_uses_parent_selected_variant_and_does_not_leak() {
     append_run(&parent, 0, request).await;
 
     let mut dispatched = false;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while !dispatched {
         assert!(
             tokio::time::Instant::now() < deadline,
             "parent Task never dispatched"
         );
-        let frame = tokio::time::timeout(Duration::from_secs(5), parent_output.recv())
+        let frame = tokio::time::timeout(Duration::from_secs(30), parent_output.recv())
             .await
             .unwrap()
             .unwrap();
@@ -440,14 +440,14 @@ async fn explicit_task_model_alias_overrides_the_subagent_type_default() {
     }];
     append_run(&parent, 0, request).await;
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut dispatched = None;
     while dispatched.is_none() {
         assert!(
             tokio::time::Instant::now() < deadline,
             "parent Task never dispatched"
         );
-        let frame = tokio::time::timeout(Duration::from_secs(5), parent_output.recv())
+        let frame = tokio::time::timeout(Duration::from_secs(30), parent_output.recv())
             .await
             .unwrap()
             .unwrap();

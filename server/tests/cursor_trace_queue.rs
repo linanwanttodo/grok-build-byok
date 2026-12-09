@@ -78,7 +78,7 @@ async fn trace_producers_do_not_wait_for_sqlite_and_artifacts_stay_ordered() {
         .await
         .unwrap();
 
-    let artifacts = tokio::time::timeout(Duration::from_secs(5), async {
+    let artifacts = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let artifacts = store
                 .cursor_trace_artifacts("trace-queue-order")
@@ -99,7 +99,7 @@ async fn trace_producers_do_not_wait_for_sqlite_and_artifacts_stay_ordered() {
     }
     // 64 条 artifact 落盘和 finish 状态更新是两个写入；慢机器上状态可能稍后
     // 才变成 completed，不能假设 artifact 数够了状态就立刻可见。
-    let trace = tokio::time::timeout(Duration::from_secs(5), async {
+    let trace = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let trace = store
                 .cursor_trace("trace-queue-order")

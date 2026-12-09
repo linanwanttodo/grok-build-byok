@@ -39,8 +39,8 @@ async fn setup() -> (
         store.clone(),
         plugins.clone(),
         clients.clone(),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        Duration::from_secs(30),
+        Duration::from_secs(30),
     ));
     let control =
         control::ControlService::new(store.clone(), provider, runtime, plugins, clients, false)

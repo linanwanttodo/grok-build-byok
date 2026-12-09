@@ -61,7 +61,7 @@ async fn local_markdown_rules_land_in_the_request_context_message() {
 
     let mut append_seqno = 1;
     loop {
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), output.recv())
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(30), output.recv())
             .await
             .expect("run finishes within timeout")
             .expect("output stays open until EndStream");

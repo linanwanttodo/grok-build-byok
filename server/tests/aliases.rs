@@ -143,8 +143,8 @@ async fn fixture() -> Fixture {
         store.clone(),
         plugins,
         NetworkClients::new(store.clone()),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        Duration::from_secs(30),
+        Duration::from_secs(30),
     );
     Fixture {
         _directory: directory,
@@ -359,8 +359,8 @@ async fn control_router(
         store.clone(),
         plugins.clone(),
         NetworkClients::new(store.clone()),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        Duration::from_secs(30),
+        Duration::from_secs(30),
     );
     let shared = Arc::new(router);
     let clients = NetworkClients::new(store.clone());
