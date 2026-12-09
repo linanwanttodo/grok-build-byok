@@ -115,7 +115,11 @@ pub async fn update_desktop(
     Json(settings): Json<DesktopSettings>,
 ) -> Result<Json<DesktopSettings>> {
     service.set_desktop_settings(settings).await?;
-    get_desktop(State(service)).await
+    let saved = service.desktop_settings().await?;
+    if let Err(error) = crate::local_app::glass_language::apply(&saved.glass_language) {
+        tracing::warn!(%error, "failed to write the Glass interface language");
+    }
+    Ok(Json(saved))
 }
 
 /// Settings view for commit message generation. Empty `model_id` means 直连

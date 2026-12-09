@@ -4,6 +4,7 @@ mod agent_tls;
 mod ca;
 pub(crate) mod composer_state;
 pub mod cursor_patch;
+pub mod glass_language;
 pub(crate) mod model_cache;
 mod process;
 mod proxy;
@@ -588,6 +589,11 @@ impl CursorHarness {
         let service_url = self
             .backend_url()
             .ok_or_else(|| Error::Config("desktop management server is not ready".into()))?;
+        if let Ok(settings) = self.inner.store.desktop_settings().await {
+            if let Err(error) = glass_language::apply(&settings.glass_language) {
+                tracing::warn!(%error, "failed to write the Glass interface language before restart");
+            }
+        }
         let _control = self.inner.cursor_control.lock().await;
         // Cursor must be stopped before patching applicationUser; otherwise its
         // in-memory state overwrites the sync and resets model visibility.

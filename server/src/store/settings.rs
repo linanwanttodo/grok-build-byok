@@ -188,7 +188,7 @@ impl UpdateMirror {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DesktopSettings {
     #[serde(default)]
     pub silent_start: bool,
@@ -201,6 +201,13 @@ pub struct DesktopSettings {
     /// Destroy the webview on window close so the renderer processes exit.
     #[serde(default)]
     pub lightweight_close: bool,
+    /// Glass (Molten) interface language: `system` follows the OS locale.
+    #[serde(default = "default_glass_language")]
+    pub glass_language: String,
+}
+
+fn default_glass_language() -> String {
+    "system".into()
 }
 
 impl Default for DesktopSettings {
@@ -211,6 +218,7 @@ impl Default for DesktopSettings {
             update_mirror: UpdateMirror::Github,
             updates_paused: false,
             lightweight_close: false,
+            glass_language: default_glass_language(),
         }
     }
 }
