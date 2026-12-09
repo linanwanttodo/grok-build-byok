@@ -36,7 +36,7 @@ pub(crate) struct DesktopRuntime {
     shutdown: CancellationToken,
     server: Mutex<Option<JoinHandle<Result<()>>>>,
     exiting: AtomicBool,
-    server_addr: std::net::SocketAddr,
+    pub(crate) server_addr: std::net::SocketAddr,
     /// Close hides the window; lightweight close destroys the webview instead
     /// so the WebKit child processes (hundreds of MB) go away.
     pub(crate) lightweight: std::sync::atomic::AtomicBool,
@@ -269,6 +269,11 @@ pub fn run() -> ExitCode {
             let desktop_settings =
                 tauri::async_runtime::block_on(server.store().desktop_settings())
                     .unwrap_or_default();
+            if let Err(error) =
+                cursor_server::local_app::glass_language::apply(&desktop_settings.glass_language)
+            {
+                tracing::warn!(%error, "failed to write the Glass interface language at startup");
+            }
             app.manage(crate::update::UpdateSettingsHandle(std::sync::Arc::new(
                 server.store(),
             )));

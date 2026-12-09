@@ -10,10 +10,12 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use crate::desktop::{open_main_window, DesktopRuntime, MAIN_WINDOW_LABEL};
 
 const OPEN_MENU_ID: &str = "tray-open";
-const CLOSE_CURSOR_MENU_ID: &str = "tray-close-cursor";
+const GROK_BUILD_MENU_ID: &str = "tray-grok-build";
 const LIGHTWEIGHT_MENU_ID: &str = "tray-lightweight";
 const QUIT_MENU_ID: &str = "tray-quit";
 
+static GROK_BUILD_ITEM: std::sync::Mutex<Option<CheckMenuItem<tauri::Wry>>> =
+    std::sync::Mutex::new(None);
 static LIGHTWEIGHT_ITEM: std::sync::Mutex<Option<CheckMenuItem<tauri::Wry>>> =
     std::sync::Mutex::new(None);
 
@@ -27,30 +29,31 @@ pub fn create(app: &mut App) -> tauri::Result<()> {
         })
         .unwrap_or(false);
     let open = MenuItem::with_id(app, OPEN_MENU_ID, "打开 Agent Control", true, None::<&str>)?;
-    let close_cursor = MenuItem::with_id(
+    let grok_build = CheckMenuItem::with_id(
         app,
-        CLOSE_CURSOR_MENU_ID,
-        "关闭 Grok Build",
+        GROK_BUILD_MENU_ID,
+        "Grok Build",
         true,
+        false,
         None::<&str>,
     )?;
     let lightweight = CheckMenuItem::with_id(
         app,
         LIGHTWEIGHT_MENU_ID,
-        "轻量模式（关闭窗口时释放界面内存）",
+        "轻量模式",
         true,
         lightweight_checked,
         None::<&str>,
     )?;
+    if let Ok(mut stored) = GROK_BUILD_ITEM.lock() {
+        *stored = Some(grok_build.clone());
+    }
     if let Ok(mut stored) = LIGHTWEIGHT_ITEM.lock() {
         *stored = Some(lightweight.clone());
     }
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, QUIT_MENU_ID, "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[&open, &close_cursor, &lightweight, &separator, &quit],
-    )?;
+    let menu = Menu::with_items(app, &[&open, &grok_build, &lightweight, &separator, &quit])?;
 
     #[cfg(target_os = "macos")]
     let icon = tauri::include_image!("./icons/tray-macos.png");
@@ -67,7 +70,7 @@ pub fn create(app: &mut App) -> tauri::Result<()> {
             OPEN_MENU_ID => {
                 let _ = open_main_window(app, "tray-menu");
             }
-            CLOSE_CURSOR_MENU_ID => close_grok_build(app),
+            GROK_BUILD_MENU_ID => toggle_grok_build(app),
             LIGHTWEIGHT_MENU_ID => toggle_lightweight(app),
             QUIT_MENU_ID => app.exit(0),
             _ => {}
@@ -87,22 +90,86 @@ pub fn create(app: &mut App) -> tauri::Result<()> {
             let _ = (tray, event);
         })
         .build(app)?;
+    spawn_status_refresh(app.handle().clone());
     Ok(())
 }
 
-/// Stops the Grok Build IDE and its leftover agent workers, mirroring the
-/// sidebar switch. The local BYOK service keeps running.
-fn close_grok_build(app: &AppHandle) {
+fn api_base(app: &AppHandle) -> Option<String> {
+    let runtime = app.try_state::<DesktopRuntime>()?;
+    Some(format!(
+        "http://{}/__byok-api__/api/harness/cursor",
+        runtime.server_addr
+    ))
+}
+
+/// The service is loopback-only and must not follow system proxy settings.
+fn local_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder().no_proxy().build().ok()
+}
+
+fn set_grok_build_checked(checked: bool) {
+    if let Some(item) = GROK_BUILD_ITEM.lock().ok().and_then(|item| item.clone()) {
+        let _ = item.set_checked(checked);
+    }
+}
+
+/// Mirrors the sidebar switch: turning it on launches Grok Build against the
+/// local backend, turning it off ends every Grok Build process. The action is
+/// decided from the live process state, not the check mark, which the menu can
+/// hold stale for up to one poll interval.
+fn toggle_grok_build(app: &AppHandle) {
+    let Some(base) = api_base(app) else {
+        return;
+    };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = cursor_server::local_app::close_cursor_processes().await {
-            tracing::warn!(%error, "failed to close Grok Build from the tray");
+        let Some(client) = local_client() else {
             return;
+        };
+        let running = read_running(&client, &base).await.unwrap_or(false);
+        let action = if running { "kill" } else { "restart" };
+        match client.post(format!("{base}/{action}")).send().await {
+            Ok(response) if response.status().is_success() => {
+                tracing::info!(action, "tray switched Grok Build");
+            }
+            Ok(response) => {
+                tracing::warn!(action, status = %response.status(), "tray switch failed");
+            }
+            Err(error) => tracing::warn!(%error, action, "tray switch failed"),
         }
-        tracing::info!("closed Grok Build processes from the tray");
-        // The sidebar switch reflects the running state; refresh it if the
-        // window is open so the UI does not keep showing "running".
-        let _ = handle;
+        refresh_grok_build_state(&handle).await;
+    });
+}
+
+async fn read_running(client: &reqwest::Client, base: &str) -> Option<bool> {
+    let response = client.get(format!("{base}/status")).send().await.ok()?;
+    let status: serde_json::Value = response.json().await.ok()?;
+    status
+        .get("cursor_processes_running")
+        .and_then(serde_json::Value::as_bool)
+}
+
+async fn refresh_grok_build_state(app: &AppHandle) {
+    let Some(base) = api_base(app) else {
+        return;
+    };
+    let Some(client) = local_client() else {
+        return;
+    };
+    match read_running(&client, &base).await {
+        Some(running) => set_grok_build_checked(running),
+        None => tracing::debug!("tray could not read the harness status"),
+    }
+}
+
+/// Keeps the Grok Build switch aligned with the sidebar and external closes.
+fn spawn_status_refresh(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            ticker.tick().await;
+            refresh_grok_build_state(&app).await;
+        }
     });
 }
 
