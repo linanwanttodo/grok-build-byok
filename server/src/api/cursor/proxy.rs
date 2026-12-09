@@ -152,12 +152,26 @@ fn local_oauth_token_response() -> Result<Response<Body>> {
     Ok(response)
 }
 
-/// Whether this form body is a refresh-token grant for the local session.
+/// Whether this refresh-token grant body carries the local session's token.
+/// Cursor 3.33 sends the grant as JSON (`{"grant_type":"refresh_token",...}`);
+/// older clients and some surfaces still post it form-encoded.
 fn is_local_refresh_grant(body: &Bytes) -> bool {
-    let Ok(form) = std::str::from_utf8(body) else {
+    let Ok(text) = std::str::from_utf8(body) else {
         return false;
     };
-    for pair in form.split('&') {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') {
+        return serde_json::from_str::<serde_json::Value>(trimmed)
+            .ok()
+            .and_then(|grant| {
+                grant
+                    .get("refresh_token")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .is_some_and(|token| crate::local_app::request_uses_local_token(&token));
+    }
+    for pair in text.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if key != "refresh_token" {
             continue;
@@ -232,6 +246,7 @@ async fn forward_request(
     let body = if path == "/oauth/token" || path == "/oauth2/token" {
         let buffered = read_small_body(body).await?;
         if is_local_refresh_grant(&buffered) {
+            tracing::debug!(path, "answered the local session refresh locally");
             return local_oauth_token_response();
         }
         Body::from(buffered)
@@ -445,6 +460,27 @@ mod local_account_fallback_tests {
             "grant_type=authorization_code&code=abc"
         )));
         assert!(!is_local_refresh_grant(&Bytes::from("garbage")));
+    }
+
+    #[test]
+    fn the_json_refresh_grant_from_cursor_3_33_is_answered_locally() {
+        let local = crate::local_app::local_cursor_token().unwrap();
+        let grant = |token: &str| {
+            Bytes::from(
+                serde_json::json!({
+                    "grant_type": "refresh_token",
+                    "client_id": "cursor-client",
+                    "refresh_token": token,
+                })
+                .to_string(),
+            )
+        };
+        assert!(is_local_refresh_grant(&grant(&local)));
+        assert!(!is_local_refresh_grant(&grant("official-refresh-token")));
+        assert!(!is_local_refresh_grant(&Bytes::from(
+            r#"{"grant_type":"authorization_code","code":"abc"}"#
+        )));
+        assert!(!is_local_refresh_grant(&Bytes::from("{\"broken")));
     }
 
     #[tokio::test]
