@@ -195,7 +195,10 @@ impl InferenceService {
             signals,
             fallback.as_deref(),
         );
-        let requested_intent = matches!(model_id, "auto" | "fast" | "balanced" | "reasoning");
+        let requested_intent = matches!(
+            model_id,
+            "default" | "auto" | "fast" | "balanced" | "reasoning"
+        );
         let model_id = match routed.as_deref() {
             Some(resolved) => resolved,
             None if requested_intent && routing.auto_uses_custom => {

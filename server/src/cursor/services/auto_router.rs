@@ -92,7 +92,10 @@ pub fn resolve(
     signals: RoutingSignals,
     fallback: Option<&str>,
 ) -> Option<String> {
+    // The Glass picker's Auto entry travels as `default`, and Cursor's
+    // GetDefaultModel consumers keep that literal id on the run request.
     let intent = match requested {
+        "default" => "auto",
         "auto" | "fast" | "balanced" | "reasoning" => requested,
         _ => return None,
     };
@@ -341,7 +344,7 @@ mod tests {
             mode: crate::store::AutoRoutingMode::Default,
             model_tiers: vec![tag("first-hash", ModelTier::Balanced)],
         };
-        for requested in ["auto", "fast", "balanced", "reasoning"] {
+        for requested in ["default", "auto", "fast", "balanced", "reasoning"] {
             assert_eq!(
                 resolve(
                     requested,

@@ -1094,7 +1094,11 @@ pub(crate) fn rewrite_agent_run_model(
 }
 
 pub(crate) fn is_auto_intent(model_id: &str) -> bool {
-    matches!(model_id, "auto" | "fast" | "balanced" | "reasoning")
+    // `default` is the Glass picker's Auto entry id.
+    matches!(
+        model_id,
+        "default" | "auto" | "fast" | "balanced" | "reasoning"
+    )
 }
 
 pub(crate) async fn resolve_agent_intent(
